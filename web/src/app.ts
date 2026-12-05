@@ -123,6 +123,8 @@ const ROUTES: Route[] = [
     subtitle: "See what Premium adds, and activate or replace a licence.",
     icon: "settings",
     render: renderPremium,
+    // Hidden from the sidebar for now; still reachable at #premium.
+    hidden: true,
   },
 ];
 
@@ -232,8 +234,8 @@ const ctx: RenderContext = {
 
 function availableRoutes(): Route[] {
   return ROUTES.filter((route) => {
-    // Premium is always listed: it explains what the paid edition adds, and
-    // activates a licence once one has been bought.
+    // Premium stays addressable even when its capability is switched off, so
+    // an existing licence can always be checked or replaced.
     if (route.key === "premium") return true;
     return !route.capability || Boolean(state.boot?.capabilities?.[route.capability]);
   });
