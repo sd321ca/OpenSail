@@ -955,7 +955,10 @@ export async function renderChat(
     try {
       const result = await api<ChatStatusResponse>("/api/chat/load", {
         method: "POST",
-        body: { path: modelSelect.value },
+        body: {
+          path: modelSelect.value,
+          enable_thinking: settings.thinking,
+        },
       });
       setModelStatus(result.status || "", Boolean(result.loaded));
       void ctx.refreshStatus();

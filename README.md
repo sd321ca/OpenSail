@@ -179,7 +179,9 @@ For remote access, [Tailscale](https://tailscale.com/) is recommended to reach t
   or just send a message and the server starts automatically. Replies stream
   token-by-token. Attach one or more images to a message to chat with a
   multimodal model (one with an `mmproj` configured in `chat_models.json`);
-  images larger than 1 MP are downscaled automatically.
+  images larger than 1 MP are downscaled automatically. Each model can also
+  define its own llama.cpp flags (`args`, plus `thinking_args` /
+  `non_thinking_args` for the two thinking modes) in `chat_models.json`.
   Under **Chat settings**, the **Persona** dropdown loads a saved bundle of the
   system prompt, speech engine and voice; press **Save** to create or update a
   persona and **Delete** to remove it (personas are saved in your workspace;

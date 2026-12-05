@@ -36,8 +36,9 @@ from .config import (
 )
 from .errors import AppError
 from .models import (
-    CHAT_MODEL_MMPROJ,
     DEFAULT_CHAT_MODEL_PATH,
+    get_chat_model,
+    model_extra_args,
 )
 
 
@@ -198,6 +199,7 @@ class ChatModel:
         self._server = None
         self._base_url: str | None = None
         self._loaded_path: str | None = None
+        self._loaded_args: list = []
         self._log_file = None
         self._log_path: str | None = None
         self._cancel_event = threading.Event()
@@ -221,20 +223,52 @@ class ChatModel:
             return "No model loaded."
         return f"Loaded (llama-server): {self._loaded_path}"
 
-    def load(self, path: str | None = None) -> str:
-        """Start (or restart) llama-server and return a status message."""
-        path = _resolve_model_path(path or self.path)
+    def needs_load(
+        self, path: str | None = None, enable_thinking: bool = False
+    ) -> bool:
+        """True when the running server does not match this model/mode."""
+        configured = path or self.path
+        model = get_chat_model(configured)
+        try:
+            resolved = _resolve_model_path(configured)
+        except AppError:
+            return True
+        if not self.loaded or resolved != self._loaded_path:
+            return True
+        return model_extra_args(model, enable_thinking) != self._loaded_args
+
+    def load(
+        self, path: str | None = None, enable_thinking: bool = False
+    ) -> str:
+        """Start (or restart) llama-server and return a status message.
+
+        ``path`` is the configured value from ``chat_models.json``; its extra
+        arguments are applied together with the flags for ``enable_thinking``.
+        When those flags change, the server is restarted so the new mode takes
+        effect.
+        """
+        configured = path or self.path
+        model = get_chat_model(configured)
+        resolved = _resolve_model_path(configured)
+        extra_args = model_extra_args(model, enable_thinking)
         with self._lock:
-            if self.loaded and path == self._loaded_path:
+            if (
+                self.loaded
+                and resolved == self._loaded_path
+                and extra_args == self._loaded_args
+            ):
                 return self.status()
             if self.loaded:
                 self._close_locked()
-            self._start_locked(path)
-            self._loaded_path = path
-            self.path = path
+            self._start_locked(resolved, extra_args, model)
+            self._loaded_path = resolved
+            self._loaded_args = extra_args
+            self.path = configured
         return self.status()
 
-    def _start_locked(self, path: str) -> None:
+    def _start_locked(
+        self, path: str, extra_args: list, model: dict | None
+    ) -> None:
         """Spawn llama-server for ``path`` and wait for it to become ready."""
         server_path = os.path.expanduser((CHAT_SERVER_PATH or "").strip())
         if not server_path or not os.path.isfile(server_path):
@@ -258,12 +292,16 @@ class ChatModel:
             cmd += ["--chat-template", str(CHAT_CHAT_FORMAT)]
 
         # Multimodal models need their projector passed via --mmproj.
-        mmproj = CHAT_MODEL_MMPROJ.get(path)
+        mmproj = (model or {}).get("mmproj", "")
         if mmproj:
             mmproj = os.path.expanduser(mmproj)
             if not os.path.isfile(mmproj):
                 raise AppError(f"mmproj file not found: {mmproj}")
             cmd += ["--mmproj", mmproj]
+
+        # Per-model llama.cpp flags come last so they can override the
+        # defaults above (e.g. a different -ngl or -c for one model).
+        cmd += extra_args
 
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         # Capture llama-server's output so a startup failure can report the
@@ -359,6 +397,7 @@ class ChatModel:
                 proc.wait(timeout=5)
         self._close_log()
         self._loaded_path = None
+        self._loaded_args = []
 
     def unload(self) -> str:
         """Stop the server and return a status message."""

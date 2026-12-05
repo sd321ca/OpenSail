@@ -95,7 +95,17 @@ General settings:
 Defines the models offered in the Chat page's **Model** dropdown. Each entry
 pairs a display **alias** with a GGUF **path** (a `.gguf` file or a folder
 containing one). An optional **`mmproj`** points at a multimodal projector so
-the model can accept images (llama-server is launched with `--mmproj`):
+the model can accept images (llama-server is launched with `--mmproj`).
+
+Optional **`args`**, **`thinking_args`** and **`non_thinking_args`** add
+llama-server flags for that model. `args` applies to every launch, while
+`thinking_args` / `non_thinking_args` are appended only when the **Enable
+thinking** checkbox is on / off. This lets a model use different sampling or
+loading options per mode; toggling the checkbox restarts llama-server when the
+flags differ. Each value is either a JSON array of strings or one
+command-line string. Per-model flags are appended after the defaults from
+`constants.json`, so they can override them (`-ngl`, `-c`, `--threads`, ...).
+Later flags win when llama-server accepts the same option twice.
 
 ```json
 {
@@ -104,6 +114,16 @@ the model can accept images (llama-server is launched with `--mmproj`):
       "alias": "Gemma4 4B",
       "path": "C:/llama_cpp/models/gemma-4-E4B_q4_0-it.gguf",
       "mmproj": "C:/llama_cpp/models/gemma-4-E4B-it-mmproj.gguf"
+    },
+    {
+      "alias": "Qwen4",
+      "path": "C:/llama_cpp/models/qwen4.gguf",
+      "args": ["--load-mode", "mmap", "--lazy-mode", "on",
+               "-ot", "per_layer_token_embd=CPU"],
+      "non_thinking_args": ["--reasoning", "off",
+                            "--temp", "0.7", "--top-p", "0.8",
+                            "--top-k", "20", "--min-p", "0.0",
+                            "--presence-penalty", "1.5"]
     }
   ]
 }

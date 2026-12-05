@@ -489,12 +489,12 @@ def _audio_model_payload() -> list:
 def _chat_model_payload() -> list:
     return [
         {
-            "alias": alias,
-            "path": path,
+            "alias": model["alias"],
+            "path": model["path"],
             # A vision projector is what makes image attachments usable.
-            "multimodal": bool(mmproj),
+            "multimodal": bool(model["mmproj"]),
         }
-        for alias, path, mmproj in CHAT_MODELS
+        for model in CHAT_MODELS
     ]
 
 
@@ -592,6 +592,7 @@ class ChatBody(BaseModel):
 
 class ChatLoadBody(BaseModel):
     path: Optional[str] = None
+    enable_thinking: bool = False
 
 
 class PersonaBody(BaseModel):
@@ -1734,15 +1735,15 @@ def _chat_events(body: ChatBody):
             yield _sse({"type": "error", "message": "Send a message first."})
             return
         selected_model = (body.model_path or "").strip()
-        needs_load = not chat_model.loaded or (
-            selected_model
-            and os.path.normpath(chat_model.path) != os.path.normpath(selected_model)
-        )
-        if needs_load:
+        # The thinking toggle can change a model's launch flags, so the
+        # running server is restarted when the mode no longer matches.
+        if chat_model.needs_load(
+            selected_model or None, body.enable_thinking
+        ):
             yield _sse(
                 {"type": "phase", "message": "Loading the chat model..."}
             )
-            chat_model.load(selected_model or None)
+            chat_model.load(selected_model or None, body.enable_thinking)
             yield _sse(
                 {
                     "type": "model",
@@ -1799,7 +1800,7 @@ def chat_stream(body: ChatBody):
 @app.post("/api/chat/load")
 def chat_load(body: ChatLoadBody = Body(default=ChatLoadBody())) -> dict:
     try:
-        status = chat_model.load(body.path)
+        status = chat_model.load(body.path, body.enable_thinking)
     except AppError as exc:
         raise AppError(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
