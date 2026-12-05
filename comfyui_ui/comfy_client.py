@@ -39,6 +39,57 @@ def is_video_filename(filename: str) -> bool:
     return (filename or "").lower().endswith(VIDEO_EXTENSIONS)
 
 
+def _node_error_lines(data: dict) -> list:
+    """Format the ``node_errors`` map from a rejected /prompt response.
+
+    ComfyUI reports each offending node with the input that failed validation,
+    for example a missing model file or a custom node that is not installed.
+    """
+    lines = []
+    for node_id, info in (data.get("node_errors") or {}).items():
+        if not isinstance(info, dict):
+            continue
+        class_type = info.get("class_type") or ""
+        label = f"node {node_id}"
+        if class_type:
+            label += f" ({class_type})"
+        for item in info.get("errors") or []:
+            if not isinstance(item, dict):
+                continue
+            message = item.get("message") or "error"
+            details = item.get("details") or ""
+            line = f"  {label}: {message}"
+            if details:
+                line += f" - {details}"
+            lines.append(line)
+    return lines
+
+
+def _prompt_error(resp: requests.Response) -> str:
+    """Turn a rejected /prompt response into a readable message.
+
+    ComfyUI answers an invalid prompt with 400 and a JSON body naming the
+    failing nodes. Keeping that detail is what turns a bare "400 Bad Request"
+    into an actionable error.
+    """
+    try:
+        data = resp.json()
+    except ValueError:
+        text = (resp.text or "").strip()
+        return text[:1000] or f"ComfyUI returned HTTP {resp.status_code}."
+    if not isinstance(data, dict):
+        return f"ComfyUI returned HTTP {resp.status_code}."
+    error = data.get("error")
+    if isinstance(error, dict):
+        message = error.get("message") or error.get("type") or ""
+    else:
+        message = str(error or "")
+    primary = message or f"HTTP {resp.status_code}"
+    return "\n".join(
+        [f"ComfyUI rejected the workflow: {primary}", *_node_error_lines(data)]
+    )
+
+
 class ComfyUIClient:
     """Client for a running ComfyUI instance."""
 
@@ -54,7 +105,8 @@ class ComfyUIClient:
         resp = requests.post(
             f"{self.base_url}/prompt", json=payload, timeout=self.timeout
         )
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            raise ComfyUIError(_prompt_error(resp))
         data = resp.json()
         if "prompt_id" not in data:
             raise ComfyUIError(f"ComfyUI did not return a prompt_id: {data}")
