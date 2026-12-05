@@ -275,7 +275,9 @@ For remote access, [Tailscale](https://tailscale.com/) is recommended to reach t
   loaded.
 - **Video Gallery** — browse previously generated videos pulled from ComfyUI's
   history. Each file is shown as a clickable thumbnail labelled with its
-  filename and prompt; clicking one opens the video player. Videos generated
+  filename and prompt; clicking one opens the video player, which also shows
+  the ComfyUI metadata embedded in the file (model, prompts, sampler settings
+  and the raw prompt/workflow JSON). Videos generated
   through the Generate page get a still frame saved as `<filename>.jpg` in the
   `thumbnails/` folder, which is used as the preview image. Use **Refresh** to
   reload and the slider to cap how many files are loaded. Cached thumbnails are

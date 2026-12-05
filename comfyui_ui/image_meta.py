@@ -65,7 +65,7 @@ def _read_text_fields(source) -> dict:
     return fields
 
 
-def _parse_json(value: str):
+def parse_json(value: str):
     """Parse an embedded JSON chunk, returning None when it is not JSON."""
     try:
         return json.loads(value.strip().rstrip("\x00"))
@@ -196,8 +196,8 @@ def summarize_prompt(prompt: dict) -> list[dict]:
     return rows
 
 
-def _metadata_from_fields(fields: dict) -> dict:
-    """Build the public metadata dict from the raw text chunks."""
+def metadata_from_fields(fields: dict) -> dict:
+    """Build the public metadata dict from raw text fields."""
     if not fields:
         return {}
 
@@ -205,7 +205,7 @@ def _metadata_from_fields(fields: dict) -> dict:
     for key in (PROMPT_KEY, WORKFLOW_KEY):
         if key not in fields:
             continue
-        parsed = _parse_json(fields[key])
+        parsed = parse_json(fields[key])
         metadata[key] = fields[key] if parsed is None else parsed
 
     for key in TEXT_KEYS:
@@ -228,9 +228,9 @@ def extract_image_metadata(content: bytes) -> dict:
     ``parameters`` and ``summary`` (readable rows built from ``prompt``). Keys
     are only present when the corresponding value exists.
     """
-    return _metadata_from_fields(_read_text_fields(io.BytesIO(content)))
+    return metadata_from_fields(_read_text_fields(io.BytesIO(content)))
 
 
 def extract_image_metadata_path(path: str) -> dict:
     """Return the ComfyUI metadata embedded in an image file."""
-    return _metadata_from_fields(_read_text_fields(path))
+    return metadata_from_fields(_read_text_fields(path))

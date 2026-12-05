@@ -100,6 +100,7 @@ from .presets import (
     save_preset,
     set_default_preset,
 )
+from .video_meta import extract_video_metadata_path
 from .workflows import (
     build_workflow_from_bindings,
     get_display_names,
@@ -1315,6 +1316,8 @@ def gallery_image_metadata(
             "metadata": extract_image_metadata_path(path),
         }
 
+    if not _owns_media(identity.current_owner().id, filename):
+        raise HTTPException(status_code=404, detail="File not found.")
     try:
         content, _content_type = client.fetch_image_bytes(
             {"filename": filename, "subfolder": subfolder, "type": type}
@@ -1325,6 +1328,45 @@ def gallery_image_metadata(
         ) from exc
 
     return {"filename": filename, "metadata": extract_image_metadata(content)}
+
+
+@app.get("/api/gallery/video-metadata")
+def gallery_video_metadata(
+    filename: str,
+    subfolder: str = "",
+    type: str = "output",
+) -> dict:
+    """Return the ComfyUI generation metadata embedded in a gallery video."""
+    if type == LOCAL_MEDIA_TYPE:
+        path = local_media_path(identity.current_owner().id, subfolder, filename)
+        if path is None:
+            raise HTTPException(status_code=404, detail="Media file not found.")
+        return {
+            "filename": filename,
+            "metadata": extract_video_metadata_path(path),
+        }
+
+    if not _owns_media(identity.current_owner().id, filename):
+        raise HTTPException(status_code=404, detail="File not found.")
+    path = None
+    try:
+        path = client.fetch_video(
+            {"filename": filename, "subfolder": subfolder, "type": type}
+        )
+        return {
+            "filename": filename,
+            "metadata": extract_video_metadata_path(path),
+        }
+    except Exception as exc:  # noqa: BLE001
+        raise AppError(
+            f"Could not read metadata from ComfyUI at {COMFY_URL}: {exc}"
+        ) from exc
+    finally:
+        if path and os.path.isfile(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
 
 @app.get("/api/gallery/audio")

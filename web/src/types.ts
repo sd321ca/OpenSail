@@ -162,7 +162,7 @@ export interface ImageMetadataRow {
   value?: unknown;
 }
 
-/** Response of ``GET /api/gallery/image-metadata``. */
+/** Response of ``GET /api/gallery/{image,video}-metadata``. */
 export interface ImageMetadataResponse {
   metadata?: {
     summary?: ImageMetadataRow[];
