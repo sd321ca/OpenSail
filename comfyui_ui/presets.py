@@ -310,3 +310,29 @@ def candidate_with_preset_value(candidate: dict, values: dict) -> dict:
     if value is _PRESET_UNSET:
         return candidate
     return {**candidate, "value": value}
+
+
+def rename_workflow_presets(owner_id: int, old_name: str, new_name: str) -> bool:
+    """Move one workflow's presets to its new filename. Returns True if moved."""
+    if not old_name or not new_name or old_name == new_name:
+        return False
+    config = _load_config(owner_id)
+    entries = config.get("workflow_presets")
+    if not isinstance(entries, dict) or old_name not in entries:
+        return False
+    entries[new_name] = entries.pop(old_name)
+    _write_config(owner_id, config)
+    return True
+
+
+def delete_workflow_presets(owner_id: int, workflow_name: str) -> bool:
+    """Drop one workflow's presets. Returns True if an entry was removed."""
+    if not workflow_name:
+        return False
+    config = _load_config(owner_id)
+    entries = config.get("workflow_presets")
+    if not isinstance(entries, dict) or workflow_name not in entries:
+        return False
+    del entries[workflow_name]
+    _write_config(owner_id, config)
+    return True

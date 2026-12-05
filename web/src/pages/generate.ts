@@ -1,4 +1,4 @@
-import { api, errorText, uploadFile } from "../api";
+import { api, ApiError, errorText, uploadFile } from "../api";
 import { openAudioTrimmer } from "../audio";
 import {
   clamp,
@@ -2228,6 +2228,22 @@ export async function renderGenerate(
         selectedPreset = data.default_preset || data.preset_names[0] || "";
       }
     } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        // The workflow was renamed or deleted since the last run. Fall back to
+        // the configured default (or the first workflow) so the page recovers
+        // instead of staying on "Could not load workflow".
+        const fallback =
+          workflows.find((entry) => entry.name === boot?.default_workflow)?.name ||
+          workflows[0]?.name ||
+          null;
+        if (fallback && fallback !== name) {
+          toast(`"${name}" is no longer available. Opened ${fallback}.`, "warning");
+          workflow = fallback;
+          if (workflowSelect) workflowSelect.value = fallback;
+          await loadWorkflow(fallback, { preserve });
+          return;
+        }
+      }
       toast(errorText(error), "error");
       $("[data-workflow-summary]").textContent = "Could not load workflow";
     }

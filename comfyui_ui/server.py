@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Optional
 
 import requests
-from fastapi import Body, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import (
     FileResponse,
     JSONResponse,
@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
 
-from . import db, edition, identity, storage
+from . import db, edition, identity, storage, workflow_store
 from .audio import (
     AudioModel,
     _convert_to_wav,
@@ -243,6 +243,22 @@ def _store_upload(path: str, content_type: str, name: str) -> dict:
         "content_type": content_type,
         "size": os.path.getsize(path),
     }
+
+
+async def _read_limited_upload(file: UploadFile, limit: int) -> bytes:
+    """Read an upload in chunks, refusing anything larger than ``limit``."""
+    chunks = []
+    size = 0
+    while True:
+        chunk = await file.read(64 * 1024)
+        if not chunk:
+            break
+        size += len(chunk)
+        if size > limit:
+            megabytes = limit // (1024 * 1024)
+            raise AppError(f"That file is larger than {megabytes} MB.")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def _store_media(path: str, content_type: str | None = None) -> str:
@@ -523,6 +539,15 @@ class PresetBody(BaseModel):
 
 class PresetNameBody(BaseModel):
     name: Optional[str] = None
+
+
+class WorkflowTextBody(BaseModel):
+    text: str = ""
+    modified: Optional[int] = None
+
+
+class WorkflowRenameBody(BaseModel):
+    name: str = ""
 
 
 class MediaRef(BaseModel):
@@ -1000,6 +1025,109 @@ def post_default_preset(workflow_name: str, body: PresetNameBody) -> dict:
     except (OSError, ValueError) as exc:
         raise AppError(f"Could not set the default preset: {exc}") from exc
     return _workflow_payload(identity.current_owner().id, name)
+
+
+@app.get("/api/workflows")
+def list_workflow_files() -> dict:
+    """List the workflow files available to the Generate tab."""
+    workflows = workflow_store.list_summaries()
+    return {
+        "workflows": workflows,
+        "default_workflow": _default_workflow(
+            [item["name"] for item in workflows]
+        ),
+    }
+
+
+@app.get("/api/workflows/{workflow_name}/json")
+def get_workflow_json(workflow_name: str) -> dict:
+    """Return a workflow's raw JSON text for viewing or editing."""
+    return workflow_store.read_workflow(_workflow_name(workflow_name))
+
+
+@app.post("/api/workflows")
+async def upload_workflow(
+    file: UploadFile = File(...),
+    name: str = Form(""),
+) -> dict:
+    """Upload a ComfyUI API-format workflow JSON file."""
+    _require_admin()
+    content = await _read_limited_upload(
+        file, workflow_store.MAX_WORKFLOW_BYTES
+    )
+    filename = name.strip() or file.filename or "workflow.json"
+    saved = workflow_store.create_workflow(
+        filename, workflow_store.decode_upload(content)
+    )
+    return {"status": f"Uploaded {saved['name']}.", "workflow": saved}
+
+
+@app.put("/api/workflows/{workflow_name}/json")
+def put_workflow_json(workflow_name: str, body: WorkflowTextBody) -> dict:
+    """Validate and save an edited workflow."""
+    _require_admin()
+    name = _workflow_name(workflow_name)
+    if queue.any_active():
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Wait for the current generation to finish before editing "
+                "workflows."
+            ),
+        )
+    if (
+        body.modified is not None
+        and body.modified != workflow_store.modified_seconds(name)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This workflow changed on disk since it was opened. Reload it "
+                "and try again."
+            ),
+        )
+    saved = workflow_store.replace_workflow(name, body.text)
+    return {"status": "Workflow saved.", "workflow": saved}
+
+
+@app.post("/api/workflows/{workflow_name}/rename")
+def rename_workflow_file(
+    workflow_name: str, body: WorkflowRenameBody
+) -> dict:
+    """Rename a workflow and migrate each owner's saved workspace entries."""
+    _require_admin()
+    name = _workflow_name(workflow_name)
+    if queue.any_active():
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Wait for the current generation to finish before renaming "
+                "workflows."
+            ),
+        )
+    new_name, warnings = workflow_store.rename_workflow(name, body.name)
+    return {
+        "status": f"Renamed to {new_name}.",
+        "name": new_name,
+        "warnings": warnings,
+    }
+
+
+@app.delete("/api/workflows/{workflow_name}")
+def delete_workflow_file(workflow_name: str) -> dict:
+    """Permanently delete a workflow and its saved workspace entries."""
+    _require_admin()
+    name = _workflow_name(workflow_name)
+    if queue.any_active():
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Wait for the current generation to finish before deleting "
+                "workflows."
+            ),
+        )
+    warnings = workflow_store.delete_workflow(name)
+    return {"status": f"Deleted {name}.", "warnings": warnings}
 
 
 # ---------------------------------------------------------------------------

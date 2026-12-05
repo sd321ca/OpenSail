@@ -17,6 +17,24 @@ export async function renderOther(root: HTMLElement): Promise<() => void> {
       <section class="card">
         <div class="card-header">
           <div class="flex items-center gap-2.5">
+            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/10 text-sky-300">${icon("folder", "h-4 w-4")}</span>
+            <div>
+              <h2 class="card-title">Workflows</h2>
+              <p class="card-subtitle">Upload, edit, rename and delete ComfyUI workflows</p>
+            </div>
+          </div>
+        </div>
+        <div class="space-y-4 p-4 sm:p-5">
+          <p class="rounded-xl border border-subtle bg-raised p-3 text-xs leading-5 text-slate-500">
+            Manage the ComfyUI API-format JSON files in the <span class="font-mono">workflows/</span> folder: upload a new workflow, view or edit its JSON, rename it, download a copy, or delete it.
+          </p>
+          <a class="btn-secondary" href="#workflows">${icon("folder", "h-4 w-4")} Manage workflows</a>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div class="flex items-center gap-2.5">
             <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/10 text-sky-300">${icon("cpu", "h-4 w-4")}</span>
             <div>
               <h2 class="card-title">Memory</h2>

@@ -59,3 +59,27 @@ def save_workflow_notes(owner_id: int, workflow_name: str, notes: str) -> str:
 
     storage.write_json_atomic(_notes_path(owner_id), config)
     return text
+
+
+def rename_workflow_notes(owner_id: int, old_name: str, new_name: str) -> bool:
+    """Move one workflow's notes to its new filename. Returns True if moved."""
+    if not old_name or not new_name or old_name == new_name:
+        return False
+    config = load_workflow_notes(owner_id)
+    if old_name not in config:
+        return False
+    config[new_name] = config.pop(old_name)
+    storage.write_json_atomic(_notes_path(owner_id), config)
+    return True
+
+
+def delete_workflow_notes(owner_id: int, workflow_name: str) -> bool:
+    """Drop one workflow's notes. Returns True if an entry was removed."""
+    if not workflow_name:
+        return False
+    config = load_workflow_notes(owner_id)
+    if workflow_name not in config:
+        return False
+    del config[workflow_name]
+    storage.write_json_atomic(_notes_path(owner_id), config)
+    return True

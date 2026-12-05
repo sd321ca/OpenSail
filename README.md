@@ -251,6 +251,14 @@ For remote access, [Tailscale](https://tailscale.com/) is recommended to reach t
 
 <img width="900" height="1393" alt="generation2" src="https://github.com/user-attachments/assets/bbdc394d-3de2-4d03-9549-cd3049d0da45" />
  
+- **Workflows** (from **Other**) - upload, view, edit, rename, download and
+  delete the ComfyUI API-format JSON files in the `workflows/` folder. Uploads
+  must be exported with **Save (API Format)** in ComfyUI; UI-format files (with
+  `nodes` and `links`) are rejected. Renaming or deleting a workflow also moves
+  or removes the saved input selection, presets and notes for every account.
+  Changes are admin-only in Premium; other accounts can still view and download
+  the files.
+
 - **Text to Speech** — text-to-speech and voice cloning via
   [audio.cpp](https://github.com/0xShug0/audio.cpp). Pick a model (aliases from
   `audio_models.json`), type the text, optionally choose a **Voice** preset or
@@ -303,7 +311,8 @@ cleanup.
 
   <img width="375" height="687" alt="gallery2" src="https://github.com/user-attachments/assets/38088c6f-180e-4fec-afdf-06bf7264449c" />
 
-- **Other** — clear ComfyUI's generation history, or delete every file in
+- **Other** — manage the workflow files (upload, view, edit, rename, download
+  or delete them), clear ComfyUI's generation history, or delete every file in
   ComfyUI's `output`, `input` and `temp` folders. Clearing the generations
   removes generated media and uploaded inputs, but leaves the dashboard's
   `media/` folder and saved workflows untouched; history entries remain until
@@ -311,8 +320,8 @@ cleanup.
 
 ## Adding workflows
 
-Drop a ComfyUI API-format workflow JSON into the `workflows/` folder. The UI
-detects the workflow kind automatically:
+Drop a ComfyUI API-format workflow JSON into the `workflows/` folder, or upload
+it from the **Workflows** page. The UI detects the workflow kind automatically:
 
 - A workflow is treated as **video** when it contains a video output node
   (e.g. `SaveVideo`), as **audio** when it contains an audio output node (e.g.
@@ -349,6 +358,13 @@ Which node inputs are shown is saved per workflow as
 order of that list is the order of the controls in the Generate page. A workflow
 with no entry shows every editable node input; use the **Choose inputs…** popup
 in the Generate page to choose a subset, reorder it and save it.
+
+The **Workflows** page manages the files themselves: upload a new API-format
+workflow, view or edit its JSON, rename it, download a copy, or delete it
+permanently. Renaming or deleting migrates the saved input selections, presets
+and notes for every account. Editing, renaming and deleting are blocked while a
+generation is queued or running, because jobs load the workflow file when they
+start.
 
 ## Configuration
 

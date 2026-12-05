@@ -179,3 +179,34 @@ def save_workflow_fields(owner_id: int, workflow_name: str, entries: list) -> No
     workflow_fields[workflow_name] = ordered
 
     storage.write_json_atomic(_workflow_fields_path(owner_id), config)
+
+
+def rename_workflow_fields(owner_id: int, old_name: str, new_name: str) -> bool:
+    """Move one workflow's saved input selection to its new filename.
+
+    Returns True when an entry existed and was moved. The per-owner file is
+    re-read before writing so manual edits made while the app is running are
+    preserved, then written atomically.
+    """
+    if not old_name or not new_name or old_name == new_name:
+        return False
+    config = load_workflow_fields_config(owner_id)
+    workflow_fields = config.get("workflow_fields")
+    if not isinstance(workflow_fields, dict) or old_name not in workflow_fields:
+        return False
+    workflow_fields[new_name] = workflow_fields.pop(old_name)
+    storage.write_json_atomic(_workflow_fields_path(owner_id), config)
+    return True
+
+
+def delete_workflow_fields(owner_id: int, workflow_name: str) -> bool:
+    """Drop one workflow's saved input selection. Returns True if removed."""
+    if not workflow_name:
+        return False
+    config = load_workflow_fields_config(owner_id)
+    workflow_fields = config.get("workflow_fields")
+    if not isinstance(workflow_fields, dict) or workflow_name not in workflow_fields:
+        return False
+    del workflow_fields[workflow_name]
+    storage.write_json_atomic(_workflow_fields_path(owner_id), config)
+    return True

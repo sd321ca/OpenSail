@@ -23,6 +23,27 @@ export interface WorkflowSummary {
   label: string;
 }
 
+/** One workflow file returned by ``GET /api/workflows``. */
+export interface WorkflowFile {
+  name: string;
+  label: string;
+  /** File size in bytes. */
+  size: number;
+  /** Modification time in epoch seconds. */
+  modified: number;
+}
+
+/** Response of ``GET /api/workflows``. */
+export interface WorkflowListResponse {
+  workflows: WorkflowFile[];
+  default_workflow: string | null;
+}
+
+/** Response of ``GET /api/workflows/{name}/json``. */
+export interface WorkflowJsonResponse extends WorkflowFile {
+  text: string;
+}
+
 /** One entry of the ``chat_models`` bootstrap list. */
 export interface ChatModel {
   alias: string;
@@ -279,6 +300,8 @@ export interface RenderContext {
   toast: (message: unknown, type?: import("./ui").ToastType, timeout?: number) => void;
   /** Re-render the sidebar's service indicators. */
   refreshStatus: () => Promise<void>;
+  /** Re-read ``/api/bootstrap`` after changing workflows or model settings. */
+  refreshBootstrap: () => Promise<void>;
   /** Navigate to another page by route key. */
   navigate: (page: string) => void;
 }

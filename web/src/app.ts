@@ -1,6 +1,7 @@
 import { api, ApiError, errorText, onUnauthorized } from "./api";
 import { icon, setButtonBusy, spinner, toast } from "./ui";
 import { renderGenerate } from "./pages/generate";
+import { renderWorkflows } from "./pages/workflows";
 import { renderChat } from "./pages/chat";
 import { renderTTS } from "./pages/tts";
 import { renderGallery } from "./pages/gallery";
@@ -25,6 +26,8 @@ interface Route {
   render: PageRenderer;
   /** Hide the route unless the edition provides this capability. */
   capability?: keyof Capabilities;
+  /** Keep the route addressable by hash but out of the sidebar. */
+  hidden?: boolean;
 }
 
 const ROUTES: Route[] = [
@@ -35,6 +38,15 @@ const ROUTES: Route[] = [
     subtitle: "Customize and run a ComfyUI workflow.",
     icon: "generate",
     render: renderGenerate,
+  },
+  {
+    key: "workflows",
+    label: "Workflows",
+    title: "Workflows",
+    subtitle: "Upload, edit and organize ComfyUI workflows.",
+    icon: "folder",
+    render: renderWorkflows,
+    hidden: true,
   },
   {
     key: "chat",
@@ -197,6 +209,7 @@ const ctx: RenderContext = {
   api,
   toast,
   refreshStatus: () => refreshConnectionStatus(),
+  refreshBootstrap: () => refreshBootstrap(),
   navigate: (page: string) => {
     window.location.hash = `#${page}`;
   },
@@ -206,7 +219,7 @@ const ctx: RenderContext = {
 /* Navigation                                                          */
 /* ------------------------------------------------------------------ */
 
-function visibleRoutes(): Route[] {
+function availableRoutes(): Route[] {
   return ROUTES.filter((route) => {
     // Premium is always listed: it explains what the paid edition adds, and
     // activates a licence once one has been bought.
@@ -215,9 +228,13 @@ function visibleRoutes(): Route[] {
   });
 }
 
+function visibleRoutes(): Route[] {
+  return availableRoutes().filter((route) => !route.hidden);
+}
+
 function currentRoute(): Route {
   const key = (window.location.hash || "#generate").replace(/^#/, "");
-  const routes = visibleRoutes();
+  const routes = availableRoutes();
   return routes.find((route) => route.key === key) ?? routes[0];
 }
 
@@ -574,6 +591,12 @@ async function stopComfy(): Promise<void> {
 /* ------------------------------------------------------------------ */
 /* Boot                                                                */
 /* ------------------------------------------------------------------ */
+
+async function refreshBootstrap(): Promise<void> {
+  state.boot = await api<Bootstrap>("/api/bootstrap");
+  renderUserChip();
+  applyBootStatus();
+}
 
 async function bootApp(): Promise<void> {
   updateThemeButton();
