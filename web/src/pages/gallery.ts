@@ -33,6 +33,16 @@ const PAGE_META: Record<GalleryKind, PageMeta> = {
   videos: { icon: "film", noun: "video", endpoint: "/api/gallery/videos", empty: "Generate or upscale a video in ComfyUI or add one to the media folder, then press Refresh." },
 };
 
+/** Tabs shown on the combined Gallery page. */
+const GALLERY_TABS: Array<{ kind: GalleryKind; label: string; icon: string }> = [
+  { kind: "images", label: "Images", icon: "image" },
+  { kind: "audio", label: "Audio", icon: "music" },
+  { kind: "videos", label: "Videos", icon: "film" },
+];
+
+/** Remember the last opened tab when the user navigates away and back. */
+let activeGalleryKind: GalleryKind = "images";
+
 interface MoveResult {
   moved?: number;
   deleted_history?: number;
@@ -580,5 +590,50 @@ export async function renderGallery(
   });
   await load();
 
+  return () => {};
+}
+
+/** Render the combined Gallery page with Images, Audio and Videos tabs. */
+export async function renderGalleries(
+  root: HTMLElement,
+  ctx: RenderContext,
+): Promise<() => void> {
+  root.innerHTML = `
+    <div class="space-y-5">
+      <div class="flex flex-wrap items-center gap-2" role="tablist" aria-label="Gallery type">
+        ${GALLERY_TABS.map(
+          (tab) => `<button type="button" class="btn-secondary btn-xs" role="tab" data-gallery-tab="${tab.kind}">${icon(tab.icon, "h-4 w-4")} ${tab.label}</button>`,
+        ).join("")}
+      </div>
+      <div data-gallery-body></div>
+    </div>
+  `;
+
+  const body = queryElement<HTMLElement>(root, "[data-gallery-body]");
+  const buttons = Array.from(
+    root.querySelectorAll<HTMLButtonElement>("[data-gallery-tab]"),
+  );
+
+  async function show(kind: GalleryKind): Promise<void> {
+    activeGalleryKind = kind;
+    for (const button of buttons) {
+      const active = button.dataset.galleryTab === kind;
+      button.className = `btn-xs ${active ? "btn-primary" : "btn-secondary"}`;
+      button.setAttribute("aria-selected", active ? "true" : "false");
+    }
+    body.innerHTML = "";
+    await renderGallery(body, ctx, kind);
+  }
+
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      const kind = GALLERY_TABS.find(
+        (tab) => tab.kind === button.dataset.galleryTab,
+      )?.kind;
+      if (kind) void show(kind);
+    });
+  }
+
+  await show(activeGalleryKind);
   return () => {};
 }
