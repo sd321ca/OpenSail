@@ -310,7 +310,8 @@ cleanup.
   <img width="375" height="687" alt="gallery2" src="https://github.com/user-attachments/assets/38088c6f-180e-4fec-afdf-06bf7264449c" />
 
 - **Other** — manage the workflow files (upload, view, edit, rename, download
-  or delete them), clear ComfyUI's generation history, or delete every file in
+  or delete them), view and edit the shared JSON settings in `configs/` (admins
+  only), clear ComfyUI's generation history, or delete every file in
   ComfyUI's `output`, `input` and `temp` folders. Clearing the generations
   removes generated media and uploaded inputs, but leaves the dashboard's
   `media/` folder and saved workflows untouched; history entries remain until
@@ -373,7 +374,8 @@ Two kinds of JSON, both plain and readable:
   `schedulers.json`. The live files are machine-specific and git-ignored, while
   their `.example.json` twins are the committed defaults; `constants.json`,
   `samplers.json`, `schedulers.json` and `fields.json` are created from those
-  examples on first run.
+  examples on first run. Admins can also view and edit the live files from
+  **Other → Configuration**; most changes apply after restarting OpenSail.
 - **`data/users/<id>/`** — workspace files the app writes when you press
   **Save**: `workflow_fields.json` (which inputs each workflow shows),
   `workflow_presets.json`, `workflow_notes.json` and `chat_personas.json`. You

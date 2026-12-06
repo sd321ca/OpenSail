@@ -44,6 +44,28 @@ export interface WorkflowJsonResponse extends WorkflowFile {
   text: string;
 }
 
+/** One configuration file returned by ``GET /api/configs``. */
+export interface ConfigFile {
+  name: string;
+  label: string;
+  /** File size in bytes. */
+  size: number;
+  /** Modification time in epoch seconds. */
+  modified: number;
+  /** True when the app re-reads the file while running. */
+  live: boolean;
+}
+
+/** Response of ``GET /api/configs``. */
+export interface ConfigListResponse {
+  configs: ConfigFile[];
+}
+
+/** Response of ``GET /api/configs/{name}/json``. */
+export interface ConfigJsonResponse extends ConfigFile {
+  text: string;
+}
+
 /** One entry of the ``chat_models`` bootstrap list. */
 export interface ChatModel {
   alias: string;

@@ -7,10 +7,12 @@
  */
 
 import { api, errorText } from "../api";
+import { openJsonEditor } from "../json_editor";
 import {
   confirmDialog,
   emptyState,
   escapeHtml,
+  formatSize,
   formatTimestamp,
   icon,
   openModal,
@@ -30,13 +32,6 @@ interface WorkflowMutationResponse {
   workflow?: WorkflowFile;
   name?: string;
   warnings?: string[];
-}
-
-function formatSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function modifiedLabel(seconds: number): string {
@@ -225,75 +220,23 @@ export async function renderWorkflows(
       return;
     }
 
-    const modal = openModal({
+    const modal = openJsonEditor({
       title: editable ? "Edit workflow" : "View workflow",
       subtitle: item.name,
-      size: "lg",
-      content: `<div class="space-y-3">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-          <span>${formatSize(data.size)} &middot; ${escapeHtml(modifiedLabel(data.modified))}</span>
-          <span data-json-status class="font-medium ${editable ? "text-emerald-300" : "text-slate-500"}">${editable ? "Valid JSON" : "Read-only"}</span>
-        </div>
-        <textarea class="textarea min-h-[42vh] font-mono text-xs leading-5" spellcheck="false" data-json ${editable ? "" : "readonly"}>${escapeHtml(data.text)}</textarea>
-        ${editable ? `<p class="text-[11px] leading-5 text-slate-500">Saving validates the JSON and rewrites the file with two-space indentation. Every node needs a <span class="font-mono">class_type</span> and an <span class="font-mono">inputs</span> object.</p>` : ""}
-      </div>`,
-      footer: editable
-        ? `<button class="btn-secondary" data-cancel>Cancel</button><button class="btn-primary" data-save>${icon("save", "h-4 w-4")} Save</button>`
-        : `<button class="btn-secondary" data-close>Close</button>`,
-    });
-
-    const textarea = queryElement<HTMLTextAreaElement>(
-      modal.body,
-      "[data-json]",
-    );
-    const status = queryElement<HTMLElement>(modal.body, "[data-json-status]");
-    const save = modal.element.querySelector<HTMLButtonElement>("[data-save]");
-
-    if (editable) {
-      const validate = (): void => {
-        try {
-          JSON.parse(textarea.value);
-          status.textContent = "Valid JSON";
-          status.className = "font-medium text-emerald-300";
-          if (save) save.disabled = false;
-        } catch (error) {
-          status.textContent = errorText(error);
-          status.className = "font-medium text-rose-300";
-          if (save) save.disabled = true;
-        }
-      };
-      textarea.addEventListener("input", validate);
-      validate();
-    }
-
-    modal.element
-      .querySelector("[data-cancel]")
-      ?.addEventListener("click", () => modal.close());
-    modal.element
-      .querySelector("[data-close]")
-      ?.addEventListener("click", () => modal.close());
-
-    save?.addEventListener("click", () => {
-      if (!save) return;
-      void (async () => {
-        setButtonBusy(save, true, "Saving...");
-        try {
-          const result = await api<WorkflowMutationResponse>(
-            jsonUrl(item.name),
-            {
-              method: "PUT",
-              body: { text: textarea.value, modified: data.modified },
-            },
-          );
-          toast(result?.status || "Workflow saved.", "success");
-          modal.close();
-          await refreshAll();
-        } catch (error) {
-          toast(errorText(error), "error");
-        } finally {
-          setButtonBusy(save, false);
-        }
-      })();
+      text: data.text,
+      size: data.size,
+      modified: data.modified * 1000,
+      editable,
+      hint: `Saving validates the JSON and rewrites the file with two-space indentation. Every node needs a <span class="font-mono">class_type</span> and an <span class="font-mono">inputs</span> object.`,
+      onSave: async (text) => {
+        const result = await api<WorkflowMutationResponse>(jsonUrl(item.name), {
+          method: "PUT",
+          body: { text, modified: data.modified },
+        });
+        toast(result?.status || "Workflow saved.", "success");
+        modal.close();
+        await refreshAll();
+      },
     });
   }
 

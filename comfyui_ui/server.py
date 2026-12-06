@@ -33,7 +33,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
 
-from . import db, edition, identity, storage, workflow_store
+from . import config_store, db, edition, identity, storage, workflow_store
 from .audio import (
     AudioModel,
     _convert_to_wav,
@@ -548,6 +548,11 @@ class WorkflowTextBody(BaseModel):
 
 class WorkflowRenameBody(BaseModel):
     name: str = ""
+
+
+class ConfigTextBody(BaseModel):
+    text: str = ""
+    modified: Optional[int] = None
 
 
 class MediaRef(BaseModel):
@@ -1129,6 +1134,42 @@ def delete_workflow_file(workflow_name: str) -> dict:
         )
     warnings = workflow_store.delete_workflow(name)
     return {"status": f"Deleted {name}.", "warnings": warnings}
+
+
+@app.get("/api/configs")
+def list_config_files() -> dict:
+    """List the editable JSON files in the configs folder."""
+    return {"configs": config_store.list_summaries()}
+
+
+@app.get("/api/configs/{config_name}/json")
+def get_config_json(config_name: str) -> dict:
+    """Return a configuration file's raw JSON text for viewing or editing."""
+    return config_store.read_config(config_name)
+
+
+@app.put("/api/configs/{config_name}/json")
+def put_config_json(config_name: str, body: ConfigTextBody) -> dict:
+    """Validate and save an edited configuration file.
+
+    Most settings are read at start-up, so the change normally applies on the
+    next restart. Samplers and schedulers are re-read per request.
+    """
+    _require_admin()
+    config_store.config_path(config_name)
+    if (
+        body.modified is not None
+        and body.modified != config_store.modified_seconds(config_name)
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This configuration changed on disk since it was opened. "
+                "Reload it and try again."
+            ),
+        )
+    saved = config_store.replace_config(config_name, body.text)
+    return {"status": f"Saved {config_name}.", "config": saved}
 
 
 # ---------------------------------------------------------------------------

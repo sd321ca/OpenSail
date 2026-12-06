@@ -1,5 +1,21 @@
 import { api, errorText } from "../api";
-import { confirmDialog, icon, setButtonBusy, toast } from "../ui";
+import { openJsonEditor } from "../json_editor";
+import {
+  confirmDialog,
+  escapeHtml,
+  formatSize,
+  formatTimestamp,
+  icon,
+  queryElement,
+  setButtonBusy,
+  toast,
+} from "../ui";
+import type {
+  ConfigFile,
+  ConfigJsonResponse,
+  ConfigListResponse,
+  RenderContext,
+} from "../types";
 
 interface PostActionOptions {
   busyLabel: string;
@@ -11,7 +27,11 @@ interface PostActionOptions {
   body?: unknown;
 }
 
-export async function renderOther(root: HTMLElement): Promise<() => void> {
+export async function renderOther(
+  root: HTMLElement,
+  ctx: RenderContext,
+): Promise<() => void> {
+  const isAdmin = Boolean(ctx.boot?.user?.is_admin);
   root.innerHTML = `
     <div class="mx-auto max-w-2xl space-y-5">
       <section class="card">
@@ -29,6 +49,28 @@ export async function renderOther(root: HTMLElement): Promise<() => void> {
             Manage the ComfyUI API-format JSON files in the <span class="font-mono">workflows/</span> folder: upload a new workflow, view or edit its JSON, rename it, download a copy, or delete it.
           </p>
           <a class="btn-secondary" href="#workflows">${icon("folder", "h-4 w-4")} Manage workflows</a>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div class="flex items-center gap-2.5">
+            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/10 text-sky-300">${icon("settings", "h-4 w-4")}</span>
+            <div>
+              <h2 class="card-title">Configuration</h2>
+              <p class="card-subtitle">View and edit the shared JSON settings in configs/</p>
+            </div>
+          </div>
+          <button type="button" class="btn-ghost btn-xs" data-config-refresh>${icon("refresh", "h-3.5 w-3.5")} Refresh</button>
+        </div>
+        <div class="space-y-4 p-4 sm:p-5">
+          <p class="rounded-xl border border-subtle bg-raised p-3 text-xs leading-5 text-slate-500">
+            These are the machine settings and model lists stored in <span class="font-mono">configs/</span>. The <span class="font-mono">.example.json</span> defaults are not shown.
+            Most changes apply after restarting OpenSail; sampler and scheduler lists refresh automatically.
+          </p>
+          <div class="space-y-2" data-config-list>
+            <p class="text-xs text-slate-500">Loading configuration files…</p>
+          </div>
         </div>
       </section>
 
@@ -112,6 +154,122 @@ export async function renderOther(root: HTMLElement): Promise<() => void> {
     }
   }
 
+  const configList = queryElement<HTMLElement>(root, "[data-config-list]");
+  const configRefresh = queryElement<HTMLButtonElement>(
+    root,
+    "[data-config-refresh]",
+  );
+  let configs: ConfigFile[] = [];
+  let configLoading = false;
+
+  function configModifiedLabel(seconds: number): string {
+    const label = formatTimestamp(seconds * 1000);
+    return label ? `Modified ${label}` : "";
+  }
+
+  function configRow(item: ConfigFile, index: number): string {
+    const meta = [formatSize(item.size), configModifiedLabel(item.modified)]
+      .filter(Boolean)
+      .join(" \u00b7 ");
+    const badge = item.live
+      ? `<span class="chip chip-success" title="Re-read while the app is running">Live</span>`
+      : `<span class="chip chip-warn" title="Applies after OpenSail restarts">Restart</span>`;
+    const action = isAdmin
+      ? `<button class="btn-secondary btn-xs" data-config-edit="${index}">${icon("pencil", "h-3.5 w-3.5")} Edit</button>`
+      : `<button class="btn-secondary btn-xs" data-config-view="${index}">${icon("info", "h-3.5 w-3.5")} View</button>`;
+    return `
+      <div class="card-soft flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
+        <div class="min-w-0 flex-1">
+          <div class="flex flex-wrap items-center gap-2">
+            <p class="truncate text-sm font-medium text-slate-200">${escapeHtml(item.label)}</p>
+            ${badge}
+          </div>
+          <p class="truncate font-mono text-[11px] text-slate-500">${escapeHtml(item.name)}</p>
+          <p class="mt-1 text-[11px] text-slate-500">${escapeHtml(meta)}</p>
+        </div>
+        ${action}
+      </div>
+    `;
+  }
+
+  function renderConfigs(): void {
+    if (!configs.length) {
+      configList.innerHTML = `<p class="rounded-xl border border-subtle bg-raised p-3 text-xs leading-5 text-slate-500">No configuration files were found in <span class="font-mono">configs/</span>.</p>`;
+      return;
+    }
+    configList.innerHTML = configs.map(configRow).join("");
+    configList
+      .querySelectorAll<HTMLButtonElement>("[data-config-edit]")
+      .forEach((button) => {
+        button.addEventListener("click", () => {
+          const item = configs[Number(button.dataset.configEdit)];
+          if (item) void openConfig(item, true);
+        });
+      });
+    configList
+      .querySelectorAll<HTMLButtonElement>("[data-config-view]")
+      .forEach((button) => {
+        button.addEventListener("click", () => {
+          const item = configs[Number(button.dataset.configView)];
+          if (item) void openConfig(item, false);
+        });
+      });
+  }
+
+  async function loadConfigs(): Promise<void> {
+    if (configLoading) return;
+    configLoading = true;
+    configRefresh.disabled = true;
+    configRefresh.innerHTML = `${icon("refresh", "h-3.5 w-3.5")} Loading`;
+    try {
+      const data = await api<ConfigListResponse>("/api/configs");
+      configs = data?.configs || [];
+      renderConfigs();
+    } catch (error) {
+      configList.innerHTML = `<p class="rounded-xl border border-rose-400/20 bg-rose-400/10 p-3 text-xs leading-5 text-rose-200">${escapeHtml(errorText(error))}</p>`;
+    } finally {
+      configLoading = false;
+      configRefresh.disabled = false;
+      configRefresh.innerHTML = `${icon("refresh", "h-3.5 w-3.5")} Refresh`;
+    }
+  }
+
+  async function openConfig(item: ConfigFile, editable: boolean): Promise<void> {
+    let data: ConfigJsonResponse;
+    try {
+      data = await api<ConfigJsonResponse>(
+        `/api/configs/${encodeURIComponent(item.name)}/json`,
+      );
+    } catch (error) {
+      toast(errorText(error), "error");
+      return;
+    }
+
+    const modal = openJsonEditor({
+      title: editable ? "Edit configuration" : "View configuration",
+      subtitle: item.name,
+      text: data.text,
+      size: data.size,
+      modified: data.modified * 1000,
+      editable,
+      hint: `Most configuration files are read at start-up, so restart OpenSail to apply a change. Sampler and scheduler lists refresh automatically. Saving rewrites the file with two-space indentation.`,
+      onSave: async (text) => {
+        const result = await api<{ status?: string; config?: ConfigFile }>(
+          `/api/configs/${encodeURIComponent(item.name)}/json`,
+          {
+            method: "PUT",
+            body: { text, modified: data.modified },
+          },
+        );
+        toast(result?.status || "Configuration saved.", "success");
+        modal.close();
+        await loadConfigs();
+      },
+    });
+  }
+
+  configRefresh.addEventListener("click", () => void loadConfigs());
+
   const unloadButton = root.querySelector<HTMLElement>("[data-unload-models]");
   unloadButton?.addEventListener("click", () => {
     void postAction(unloadButton, "/free", {
@@ -164,5 +322,6 @@ export async function renderOther(root: HTMLElement): Promise<() => void> {
     });
   });
 
+  await loadConfigs();
   return () => {};
 }
