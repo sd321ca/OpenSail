@@ -959,6 +959,41 @@ def comfy_stop() -> dict:
     }
 
 
+@app.post("/api/system/restart")
+def restart_app() -> dict:
+    """Restart OpenSail so the config files are read again.
+
+    The request is acknowledged before shutdown starts. ``app.py`` then
+    replaces the process with a fresh interpreter, which is what makes edits
+    to settings loaded at import time take effect.
+    """
+    _require_admin()
+    if queue.any_active():
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Wait for the current generation to finish before restarting "
+                "OpenSail."
+            ),
+        )
+    if getattr(app.state, "restart_requested", False):
+        raise HTTPException(
+            status_code=409, detail="OpenSail is already restarting."
+        )
+    server = getattr(app.state, "uvicorn_server", None)
+    if server is None:
+        raise AppError(
+            "Restart is only available when OpenSail is started with "
+            "'python app.py'."
+        )
+
+    app.state.restart_requested = True
+    # Give the response time to reach the browser before uvicorn stops
+    # accepting connections.
+    threading.Timer(1.0, lambda: setattr(server, "should_exit", True)).start()
+    return {"status": "Restarting OpenSail..."}
+
+
 @app.get("/api/workflows/{workflow_name}")
 def get_workflow_config(workflow_name: str) -> dict:
     return _workflow_payload(identity.current_owner().id, _workflow_name(workflow_name))

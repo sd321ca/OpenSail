@@ -74,6 +74,25 @@ export async function renderOther(
         </div>
       </section>
 
+      ${isAdmin ? `
+      <section class="card">
+        <div class="card-header">
+          <div class="flex items-center gap-2.5">
+            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/10 text-sky-300">${icon("refresh", "h-4 w-4")}</span>
+            <div>
+              <h2 class="card-title">Restart OpenSail</h2>
+              <p class="card-subtitle">Apply changes to the JSON files in configs/</p>
+            </div>
+          </div>
+        </div>
+        <div class="space-y-4 p-4 sm:p-5">
+          <p class="rounded-xl border border-subtle bg-raised p-3 text-xs leading-5 text-slate-500">
+            Restarting re-reads <span class="font-mono">configs/</span> and reloads the server. Active generations must finish first, and open chat and speech streams will close. This page reloads automatically when OpenSail is back.
+          </p>
+          <button type="button" class="btn-primary" data-restart>${icon("refresh", "h-4 w-4")} Restart OpenSail</button>
+        </div>
+      </section>` : ""}
+
       <section class="card">
         <div class="card-header">
           <div class="flex items-center gap-2.5">
@@ -269,6 +288,57 @@ export async function renderOther(
   }
 
   configRefresh.addEventListener("click", () => void loadConfigs());
+
+  const restartButton = root.querySelector<HTMLButtonElement>("[data-restart]");
+
+  async function waitForRestart(button: HTMLButtonElement): Promise<void> {
+    const started = Date.now();
+    let sawDown = false;
+    while (Date.now() - started < 90_000) {
+      await new Promise((resolve) => window.setTimeout(resolve, 750));
+      try {
+        const response = await fetch("/api/status", { cache: "no-store" });
+        if (!response.ok) continue;
+        // Wait until the old server has actually gone away, otherwise the
+        // first poll can reload the page before the restart begins.
+        if (sawDown || Date.now() - started > 4_000) {
+          window.location.reload();
+          return;
+        }
+      } catch {
+        sawDown = true;
+      }
+    }
+    toast(
+      "OpenSail did not come back online. Check its console for errors.",
+      "error",
+    );
+    setButtonBusy(button, false);
+  }
+
+  restartButton?.addEventListener("click", () => {
+    if (!restartButton) return;
+    void (async () => {
+      const okay = await confirmDialog(
+        "Restart OpenSail? Changes to the files in configs/ are applied on restart. Active generations must be finished first, and open chat and speech streams will close.",
+        { title: "Restart OpenSail?", confirmLabel: "Restart" },
+      );
+      if (!okay) return;
+
+      setButtonBusy(restartButton, true, "Restarting…");
+      try {
+        const result = await api<{ status?: string }>("/api/system/restart", {
+          method: "POST",
+        });
+        toast(result?.status || "Restarting OpenSail…", "success");
+      } catch (error) {
+        toast(errorText(error), "error");
+        setButtonBusy(restartButton, false);
+        return;
+      }
+      await waitForRestart(restartButton);
+    })();
+  });
 
   const unloadButton = root.querySelector<HTMLElement>("[data-unload-models]");
   unloadButton?.addEventListener("click", () => {

@@ -35,8 +35,8 @@ the example file when you change a default you want to keep.
 
 Admins can view and edit the live files from **Other → Configuration** in the
 UI. Saving validates the JSON and rewrites the file with two-space indentation.
-Most files are read at start-up, so restart OpenSail to apply a change;
-`samplers.json` and `schedulers.json` are re-read automatically.
+Most files are read at start-up, so use **Other → Restart OpenSail** to apply a
+change; `samplers.json` and `schedulers.json` are re-read automatically.
 
 ### `constants.json`
 
