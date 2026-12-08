@@ -151,7 +151,11 @@ audio_model = AudioModel()
 # connection, and so requests from several accounts queue instead of failing.
 # The dashboard polls /api/generate/status to catch up after navigation, a
 # reload, or the phone screen turning off.
-queue = JobQueue(lambda job: _generate_events(job), GENERATION_MAX_CONCURRENT)
+queue = JobQueue(
+    lambda job: _generate_events(job),
+    GENERATION_MAX_CONCURRENT,
+    comfy_pid=lambda: comfy_process.pid,
+)
 
 # In-memory stores. Tokens are unguessable and short-lived; the files themselves
 # are cleaned up after a day.

@@ -5,6 +5,7 @@ import {
   confirmDialog,
   emptyState,
   escapeHtml,
+  formatSize,
   formatTimestamp,
   icon,
   openModal,
@@ -17,6 +18,7 @@ import {
 } from "../ui";
 import type {
   GalleryResponse,
+  GenerationDiskStats,
   GenerationResult,
   GenerationSnapshot,
   MediaRef,
@@ -98,6 +100,7 @@ interface JobSnapshot {
   workflow: string | null;
   elapsedMs: number;
   doneAt: number;
+  disk: GenerationDiskStats | null;
 }
 
 type JobListener = (snapshot: JobSnapshot) => void;
@@ -111,6 +114,8 @@ const job: {
   startedAt: number;
   elapsedMs: number;
   doneAt: number;
+  disk: GenerationDiskStats | null;
+  diskWarned: boolean;
   listeners: Set<JobListener>;
 } = {
   running: false,
@@ -121,6 +126,8 @@ const job: {
   startedAt: 0,
   elapsedMs: 0,
   doneAt: 0,
+  disk: null,
+  diskWarned: false,
   listeners: new Set<JobListener>(),
 };
 
@@ -162,6 +169,7 @@ function jobSnapshot(): JobSnapshot {
     workflow: job.workflow,
     elapsedMs: jobElapsed(),
     doneAt: job.doneAt,
+    disk: job.disk,
   };
 }
 
@@ -204,6 +212,33 @@ function schedulePoll(delay = JOB_POLL_INTERVAL): void {
   }, delay);
 }
 
+function diskTotal(disk: GenerationDiskStats): number {
+  if (disk.total_write_bytes != null) {
+    return Math.max(0, Number(disk.total_write_bytes) || 0);
+  }
+  const system = Math.max(0, Number(disk.write_bytes) || 0);
+  const process = Math.max(0, Number(disk.process_write_bytes) || 0);
+  return Math.max(system, process);
+}
+
+function diskAlertMessage(disk: GenerationDiskStats): string {
+  const total = diskTotal(disk);
+  const processWrites = disk.process_write_bytes;
+  const detail =
+    processWrites == null
+      ? ""
+      : ` (ComfyUI files: ${formatSize(Math.max(0, Number(processWrites) || 0))})`;
+  const unattributed =
+    processWrites == null
+      ? 0
+      : total - Math.max(0, Number(processWrites) || 0);
+  const pagingHint =
+    unattributed >= 128 * 1024 * 1024
+      ? " Most of that is outside ComfyUI's own files, so the run is probably paging or another app is writing."
+      : "";
+  return `Generation has written ${formatSize(total)} to disk${detail}.${pagingHint}`;
+}
+
 function applyJobSnapshot(snapshot: GenerationSnapshot): void {
   const wasRunning = job.running;
   const previousError = job.error;
@@ -213,6 +248,9 @@ function applyJobSnapshot(snapshot: GenerationSnapshot): void {
   job.workflow = snapshot.workflow || null;
   job.error = snapshot.error || "";
   job.result = snapshot.result || null;
+  job.disk = snapshot.disk || null;
+  // A fresh run (including one recovered after a reload) warns once more.
+  if (!wasRunning && job.running) job.diskWarned = false;
   if (snapshot.progress) {
     job.progress = {
       value: Number(snapshot.progress.value) || 0,
@@ -245,6 +283,11 @@ function applyJobSnapshot(snapshot: GenerationSnapshot): void {
       job.error,
       job.error === "Generation cancelled." ? "warning" : "error",
     );
+  }
+
+  if (job.disk?.alert && !job.diskWarned) {
+    job.diskWarned = true;
+    toast(diskAlertMessage(job.disk), "warning", 0);
   }
 
   notifyJob();
@@ -300,6 +343,8 @@ async function startGeneration(payload: { workflow?: string | null }): Promise<v
   job.error = "";
   job.workflow = payload.workflow || null;
   job.progress = { value: 0, message: "Preparing…", indeterminate: true };
+  job.disk = null;
+  job.diskWarned = false;
   job.startedAt = performance.now();
   job.elapsedMs = 0;
   job.doneAt = 0;
@@ -370,6 +415,7 @@ export async function renderGenerate(
     result: GenerationResult | null;
     error: string;
     elapsedMs: number;
+    disk: GenerationDiskStats | null;
     timer: ReturnType<typeof setInterval> | null;
     unsubscribe: (() => void) | null;
   } = {
@@ -381,6 +427,7 @@ export async function renderGenerate(
     result: lastRunMatches ? job.result : null,
     error: lastRunMatches ? job.error : "",
     elapsedMs: jobElapsed(),
+    disk: lastRunMatches ? job.disk : null,
     timer: null,
     unsubscribe: null,
   };
@@ -455,6 +502,7 @@ export async function renderGenerate(
               <div class="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
                 <div class="h-full w-0 rounded-full bg-gradient-to-r from-accent-500 to-sky-400 transition-all duration-300" data-progress-bar></div>
               </div>
+              <p class="hidden text-[11px] leading-5 text-slate-500" data-disk-note></p>
             </div>
           </div>
         </section>
@@ -496,6 +544,7 @@ export async function renderGenerate(
   const progressLabel = $("[data-progress-label]");
   const progressPercent = $("[data-progress-percent]");
   const progressTime = $("[data-progress-time]");
+  const diskNote = $("[data-disk-note]");
   const resultTime = $("[data-result-time]");
   const resultOpen = $<HTMLAnchorElement>("[data-result-open]");
 
@@ -528,6 +577,27 @@ export async function renderGenerate(
     progressBar.style.width = "0%";
     progressPercent.textContent = "";
     progressTime.textContent = "";
+    diskNote.classList.add("hidden");
+    diskNote.textContent = "";
+  }
+
+  function updateDiskNote(snapshot: JobSnapshot) {
+    const disk = snapshot.disk;
+    if (!snapshot.running || !disk) {
+      diskNote.classList.add("hidden");
+      diskNote.textContent = "";
+      return;
+    }
+    const total = diskTotal(disk);
+    const parts = [`Disk writes: ${formatSize(total)}`];
+    if (disk.process_write_bytes != null) {
+      parts.push(
+        `ComfyUI: ${formatSize(Math.max(0, Number(disk.process_write_bytes) || 0))}`,
+      );
+    }
+    diskNote.textContent = parts.join(" · ");
+    diskNote.className = `text-[11px] leading-5 ${disk.alert ? "text-amber-300" : "text-slate-500"}`;
+    diskNote.classList.remove("hidden");
   }
 
   function formatDuration(ms: number): string {
@@ -581,6 +651,7 @@ export async function renderGenerate(
     state.result = snapshotResult;
     state.error = snapshotError;
     state.elapsedMs = snapshot.elapsedMs;
+    state.disk = snapshot.disk || null;
 
     // Repaint the buttons/result only when their content can change; progress
     // events arrive frequently and all move the bar, not the result panel.
@@ -589,6 +660,7 @@ export async function renderGenerate(
       snapshotError,
       snapshotResult?.url || "",
       snapshotResult?.kind || "",
+      snapshot.disk ? diskTotal(snapshot.disk) : 0,
     ].join("|");
     if (renderKey !== lastRenderKey) {
       lastRenderKey = renderKey;
@@ -623,6 +695,8 @@ export async function renderGenerate(
       stopTimer();
       hideProgress();
     }
+
+    updateDiskNote(snapshot);
   }
 
   /* ---------------------------------------------------------------- */
@@ -718,6 +792,25 @@ export async function renderGenerate(
         </div>
       `;
     }
+
+    result.innerHTML += diskSummaryHtml();
+  }
+
+  function diskSummaryHtml(): string {
+    const disk = state.disk;
+    if (!disk) return "";
+    const total = diskTotal(disk);
+    const processWrites = disk.process_write_bytes;
+    const detail =
+      processWrites == null
+        ? ""
+        : ` · ComfyUI ${formatSize(Math.max(0, Number(processWrites) || 0))}`;
+    const tone = disk.alert ? "text-amber-300" : "text-slate-500";
+    return `
+      <p class="mt-3 text-[11px] leading-5 ${tone}" title="Physical disk writes during this run, including page-file writeback.">
+        Disk writes during this run: ${formatSize(total)}${detail}
+      </p>
+    `;
   }
 
   /* ---------------------------------------------------------------- */
@@ -2188,6 +2281,7 @@ export async function renderGenerate(
       state.result = null;
       state.error = "";
       state.elapsedMs = 0;
+      state.disk = null;
       if (!job.running) hideProgress();
     }
 

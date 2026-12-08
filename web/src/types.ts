@@ -298,6 +298,24 @@ export interface GenerationProgress {
   indeterminate?: boolean;
 }
 
+/** Physical-disk writes measured while a generation is running. */
+export interface GenerationDiskStats {
+  /** System-wide physical bytes written since the run started. */
+  write_bytes?: number;
+  /** Best estimate: the larger of physical writes and ComfyUI's own writes. */
+  total_write_bytes?: number;
+  /** Average write rate over the run, in bytes per second. */
+  write_rate?: number;
+  /** Highest sampled write rate, in bytes per second. */
+  peak_write_rate?: number;
+  /** ComfyUI's own file writes, or null when its process was not found. */
+  process_write_bytes?: number | null;
+  elapsed_ms?: number;
+  /** True once the run has passed the configured write threshold. */
+  alert?: boolean;
+  alert_mb?: number;
+}
+
 /** Response of ``GET /api/generate/status``. */
 export interface GenerationSnapshot {
   running: boolean;
@@ -307,6 +325,7 @@ export interface GenerationSnapshot {
   workflow: string | null;
   elapsed_ms?: number;
   done_at?: number;
+  disk?: GenerationDiskStats | null;
 }
 
 /**

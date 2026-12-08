@@ -18,6 +18,8 @@
   "server_ssl_keyfile": "configs/certs/key.pem",
   "show_unmatched_node_inputs": false,
   "default_workflow": "Image Gen - Text Input.json",
+  "generation_disk_alert_mb": 256,
+  "generation_resource_sample_ms": 2000,
   "chat_n_ctx": 4096,
   "chat_n_gpu_layers": 99,
   "chat_n_threads": 0,

@@ -12,9 +12,10 @@ import time
 import uuid
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from . import db
+from .sysmon import DiskWriteMonitor
 
 ACTIVE_STATES = ("queued", "running")
 
@@ -44,6 +45,7 @@ class Job:
     finished_at: Optional[float] = None
     progress: Optional[dict] = None
     cancel: threading.Event = field(default_factory=threading.Event)
+    disk_monitor: Optional[DiskWriteMonitor] = None
 
 
 class JobQueue:
@@ -54,9 +56,15 @@ class JobQueue:
     ``error``/``cancelled``/``done``.
     """
 
-    def __init__(self, events_factory, max_concurrent: int = 1) -> None:
+    def __init__(
+        self,
+        events_factory,
+        max_concurrent: int = 1,
+        comfy_pid: Optional[Callable[[], Optional[int]]] = None,
+    ) -> None:
         self._events_factory = events_factory
         self._max_concurrent = max(1, int(max_concurrent))
+        self._comfy_pid = comfy_pid
         self._lock = threading.Lock()
         self._jobs: dict[str, Job] = {}
         self._pending: deque[str] = deque()
@@ -248,6 +256,11 @@ class JobQueue:
 
     def _abandon(self, job: Job, exc: Exception) -> None:
         """Fail a job whose own bookkeeping raised, keeping the worker alive."""
+        if job.disk_monitor is not None:
+            try:
+                job.disk_monitor.stop()
+            except Exception:  # noqa: BLE001 - the queue must keep running
+                pass
         job.status = "error"
         job.error = f"Generation failed: {exc}"
         job.finished_at = time.time()
@@ -286,12 +299,22 @@ class JobQueue:
             status="running",
             started_at=job.started_at,
         )
+        monitor = DiskWriteMonitor(self._comfy_pid)
+        job.disk_monitor = monitor
+        monitor.start()
         try:
             for event in self._events_factory(job):
+                # Close the measurement before recording a terminal state, so
+                # the first poll that sees "done" already has the final total.
+                if event.get("type") in ("done", "error", "cancelled"):
+                    monitor.stop()
                 self._apply(job, event)
         except Exception as exc:  # noqa: BLE001 - surface it to the client
+            monitor.stop()
             self._finish(job, "error", error=f"Generation failed: {exc}")
             return
+        finally:
+            monitor.stop()
         if job.status == "running":
             self._finish(job, "error", error="Generation ended unexpectedly.")
 
@@ -363,6 +386,7 @@ class JobQueue:
             "error": job.error,
             "elapsed_ms": elapsed_ms,
             "queue_position": self.position(job.id),
+            "disk": job.disk_monitor.snapshot() if job.disk_monitor else None,
         }
 
     def _row_payload(self, row) -> dict:
@@ -383,4 +407,5 @@ class JobQueue:
             "error": "",
             "elapsed_ms": 0.0,
             "queue_position": 0,
+            "disk": None,
         }

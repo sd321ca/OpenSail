@@ -243,6 +243,16 @@ SHOW_UNMATCHED_NODE_INPUTS = bool(
 GENERATION_MAX_CONCURRENT = max(
     1, int(CONFIG.get("generation_max_concurrent", 1))
 )
+# Disk writes are sampled while a run is in flight so the dashboard can warn
+# when a generation spills into the page file (or otherwise writes heavily).
+# The threshold counts every physical-disk write during the run, including
+# page-file writeback the memory manager performs on the process's behalf.
+GENERATION_DISK_ALERT_MB = max(
+    0, int(CONFIG.get("generation_disk_alert_mb", 256))
+)
+GENERATION_RESOURCE_SAMPLE_MS = max(
+    500, int(CONFIG.get("generation_resource_sample_ms", 2000))
+)
 
 # --- Chat / LLM settings --------------------------------------------------
 # The Chat tab serves a local GGUF model via an external llama-server

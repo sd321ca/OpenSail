@@ -40,6 +40,11 @@ class ComfyUIProcess:
         return self._process is not None and self._process.poll() is None
 
     @property
+    def pid(self) -> int | None:
+        """PID of the managed process, or None when it is not running."""
+        return self._process.pid if self.running else None
+
+    @property
     def configured(self) -> bool:
         """True when the Python executable and main.py can be found."""
         return bool(

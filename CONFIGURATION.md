@@ -56,6 +56,8 @@ General settings:
 - `server_ssl_keyfile` — path to the matching TLS private key (defaults to `configs/certs/key.pem`)
 - `show_unmatched_node_inputs` - when true, node inputs that match no field definition are offered with a generic textbox / number / checkbox (default false)
 - `default_workflow` - workflow filename selected when the UI first loads
+- `generation_disk_alert_mb` - warn on the Generate page when a run writes more than this many MB to physical disk, including page-file writeback (default 256; `0` disables the alert)
+- `generation_resource_sample_ms` - how often disk writes are sampled while a generation runs (default 2000, minimum 500)
 - `chat_n_ctx` — context window size in tokens
 - `chat_n_gpu_layers` — layers to offload to the GPU via `llama-server -ngl`
   (0 for CPU-only, `99` for all)

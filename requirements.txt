@@ -3,4 +3,5 @@ uvicorn[standard]>=0.29
 python-multipart>=0.0.9
 requests>=2.31
 Pillow>=10.0
+psutil>=5.9
 websockets>=12.0
