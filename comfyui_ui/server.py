@@ -495,8 +495,11 @@ def _chat_model_payload() -> list:
         {
             "alias": model["alias"],
             "path": model["path"],
-            # A vision projector is what makes image attachments usable.
-            "multimodal": bool(model["mmproj"]),
+            # Which server the entry starts: llama-server or basalt.
+            "engine": model["engine"],
+            # A vision projector (or the pack's own vision support) is what
+            # makes image attachments usable.
+            "multimodal": model["multimodal"],
         }
         for model in CHAT_MODELS
     ]

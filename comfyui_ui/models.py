@@ -1,7 +1,7 @@
 """Chat model alias registry.
 
 The Chat tab's selectable models are described in ``configs/chat_models.json``
-so aliases, paths and llama.cpp flags can be edited without touching code. The
+so aliases, paths and engine flags can be edited without touching code. The
 file has a single top-level ``models`` key listing entries of the shape::
 
     {
@@ -13,14 +13,21 @@ file has a single top-level ``models`` key listing entries of the shape::
         "non_thinking_args": ["--reasoning", "off"]   # optional, thinking off
     }
 
+``path`` names the model a llama-server launch loads. With ``engine`` set to
+``"basalt"`` it is instead a ``.basalt`` model pack (or a folder containing
+one), and the optional ``api_name`` is the name the API reports
+(``--alias``), which external clients such as OpenCode send as their model id.
+
 ``mmproj`` is optional; set it for multimodal models so llama-server is
-launched with ``--mmproj``. ``args``, ``thinking_args`` and
-``non_thinking_args`` are optional extra llama-server arguments (a list of
-strings, or a single command-line string). ``args`` always applies, while the
-mode-specific lists are appended only when thinking is enabled/disabled, so a
-model can use different sampling parameters per mode. Later arguments win, so
-these can also override the defaults from ``constants.json`` (``-ngl``, ``-c``,
-``--threads``, ...).
+launched with ``--mmproj``. ``multimodal`` overrides the image-attachment
+switch for engines that carry their own vision support. ``args``,
+``thinking_args`` and ``non_thinking_args`` are optional extra server arguments
+(a list of strings, or a single command-line string). ``args`` always applies,
+while the mode-specific lists are appended only when thinking is
+enabled/disabled, so a llama.cpp model can use different sampling parameters
+per mode. Basalt switches thinking per request, so only ``args`` is used there.
+Later arguments win, so these can also override the defaults from
+``constants.json`` (``chat_n_ctx``, ``-ngl``, ``--threads``, ...).
 
 ``CHAT_MODELS`` is a list of normalised model dicts used by the dashboard;
 ``CHAT_MODEL_BY_PATH`` maps the configured path to its entry and
@@ -31,7 +38,14 @@ import json
 import os
 import shlex
 
+from .chat_engines import ENGINE_NAMES, get_engine
 from .config import MODELS_PATH
+
+
+def _engine(value) -> str:
+    """Normalise an engine name, falling back to llama-server."""
+    name = str(value or "").strip().lower()
+    return name if name in ENGINE_NAMES else "llama"
 
 
 def _arg_list(value) -> list:
@@ -76,11 +90,20 @@ def load_chat_models() -> list:
         mmproj = str(entry.get("mmproj", "")).strip()
         if not (alias and path):
             continue
+        engine = _engine(entry.get("engine"))
+        engine_impl = get_engine(engine)
+        multimodal = entry.get("multimodal")
+        if multimodal is None:
+            multimodal = engine_impl.default_multimodal(entry)
         models.append(
             {
                 "alias": alias,
                 "path": path,
+                "engine": engine,
+                "api_name": str(entry.get("api_name", "")).strip()
+                or engine_impl.default_api_name,
                 "mmproj": mmproj,
+                "multimodal": bool(multimodal),
                 "args": _arg_list(entry.get("args")),
                 "thinking_args": _arg_list(entry.get("thinking_args")),
                 "non_thinking_args": _arg_list(
@@ -118,21 +141,3 @@ def get_chat_model(path: str) -> dict | None:
     if not path:
         return None
     return CHAT_MODEL_BY_PATH.get(path)
-
-
-def model_extra_args(model: dict | None, enable_thinking: bool) -> list:
-    """Return the extra llama-server arguments for a model and thinking mode.
-
-    ``args`` applies every time; ``thinking_args`` or ``non_thinking_args`` is
-    appended depending on ``enable_thinking``. Later flags take precedence in
-    llama.cpp, so mode-specific values override the shared ones.
-    """
-    if not model:
-        return []
-    extra = list(model["args"])
-    extra += (
-        model["thinking_args"]
-        if enable_thinking
-        else model["non_thinking_args"]
-    )
-    return extra

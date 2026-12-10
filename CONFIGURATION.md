@@ -17,14 +17,14 @@ See the [README](README.md) for installation, running and the UI itself.
 
 ## Shared settings
 
-| File | Purpose |
-| --- | --- |
-| `constants.json` | Server, ComfyUI, chat and audio.cpp settings |
-| `chat_models.json` | Chat page model aliases and GGUF paths |
-| `audio_models.json` | Text to Speech page audio.cpp models |
-| `fields.json` | Input registry and node-matching hints |
-| `samplers.json` | Sampler names for the **Sampler** dropdown |
-| `schedulers.json` | Scheduler names for the **Scheduler** dropdown |
+| File                | Purpose                                                    |
+| ------------------- | ---------------------------------------------------------- |
+| `constants.json`    | Server, ComfyUI, chat and audio.cpp settings               |
+| `chat_models.json`  | Chat page models: engines, aliases, GGUF / `.basalt` paths |
+| `audio_models.json` | Text to Speech page audio.cpp models                       |
+| `fields.json`       | Input registry and node-matching hints                     |
+| `samplers.json`     | Sampler names for the **Sampler** dropdown                 |
+| `schedulers.json`   | Scheduler names for the **Scheduler** dropdown             |
 
 Files ending in `.example.json` are the committed defaults. On first run,
 `constants.json`, `samplers.json`, `schedulers.json` and `fields.json` are
@@ -58,17 +58,29 @@ General settings:
 - `default_workflow` - workflow filename selected when the UI first loads
 - `generation_disk_alert_mb` - warn on the Generate page when a run writes more than this many MB to physical disk, including page-file writeback (default 256; `0` disables the alert)
 - `generation_resource_sample_ms` - how often disk writes are sampled while a generation runs (default 2000, minimum 500)
-- `chat_n_ctx` — context window size in tokens
+- `chat_n_ctx` — context window size in tokens (`llama-server -c`, or
+  `basalt --max-context`)
 - `chat_n_gpu_layers` — layers to offload to the GPU via `llama-server -ngl`
-  (0 for CPU-only, `99` for all)
-- `chat_n_threads` — CPU threads for generation (0 to let llama.cpp decide)
+  (0 for CPU-only, `99` for all; llama-server only)
+- `chat_n_threads` — CPU threads for generation (0 to let llama.cpp decide;
+  llama-server only)
 - `chat_chat_format` — `llama-server --chat-template` value (`null` to use the
-  template from the GGUF metadata, which is correct for most instruct models)
+  template from the GGUF metadata, which is correct for most instruct models;
+  llama-server only)
 - `chat_system_prompt` — system prompt prepended to every conversation
-- `chat_server_path` — path to the `llama-server` executable used by the Chat
+- `chat_llamacpp_path` — path to the `llama-server` executable used by the Chat
   page
-- `chat_server_port` — port the app-managed `llama-server` listens on
-  (127.0.0.1)
+- `chat_basalt_path` — path to the `basalt` executable used by basalt models
+  (the `bin/basalt.exe` inside a basalt release archive)
+- `chat_host` — interface the app-managed chat engine binds to (default
+  `127.0.0.1`). Set `0.0.0.0` (or a specific LAN address) to let other devices
+  reach it; basalt then requires `chat_api_key`, and `llama-server` is
+  unauthenticated unless you set one
+- `chat_api_key` — key passed to the chat server (`--api-key`) and sent as a
+  bearer token on OpenSail's own requests. Required when the engine listens
+  beyond loopback; clients such as OpenCode must send the same key
+- `chat_server_port` — port the app-managed chat server listens on (8081).
+  This is also the address other clients connect to
 - `audiocpp_server_path` — path to the `audiocpp_server` executable used by the
   Text to Speech page
 - `audiocpp_port` — port the app-managed `audiocpp_server` listens on
@@ -100,19 +112,31 @@ General settings:
 ### `chat_models.json`
 
 Defines the models offered in the Chat page's **Model** dropdown. Each entry
-pairs a display **alias** with a GGUF **path** (a `.gguf` file or a folder
-containing one). An optional **`mmproj`** points at a multimodal projector so
-the model can accept images (llama-server is launched with `--mmproj`).
+pairs a display **alias** with a **path** and is served by one of two engines:
+
+- **`llama`** (the default) — `path` is a `.gguf` file or a folder containing
+  one, run by `llama-server`. An optional **`mmproj`** points at a multimodal
+  projector so the model can accept images (`--mmproj`).
+- **`basalt`** — `path` is a `.basalt` model pack (or a folder containing
+  one), run by the basalt release binary. The optional **`api_name`** is
+  the name the API reports (`--alias`, default `basalt`) and is what external
+  clients such as OpenCode send as their model id.
+
+Set **`engine`** per entry (`llama` is the default).
+**`multimodal`** overrides whether images can be attached; it defaults to
+`true` when a llama.cpp `mmproj` is configured and `false` for basalt.
 
 Optional **`args`**, **`thinking_args`** and **`non_thinking_args`** add
-llama-server flags for that model. `args` applies to every launch, while
+server flags for that model. `args` applies to every launch, while
 `thinking_args` / `non_thinking_args` are appended only when the **Enable
-thinking** checkbox is on / off. This lets a model use different sampling or
-loading options per mode; toggling the checkbox restarts llama-server when the
-flags differ. Each value is either a JSON array of strings or one
+thinking** checkbox is on / off. This lets a llama.cpp model use different
+sampling or loading options per mode; toggling the checkbox restarts
+`llama-server` when the flags differ (basalt switches thinking per request, so
+only `args` is used there). Each value is either a JSON array of strings or one
 command-line string. Per-model flags are appended after the defaults from
-`constants.json`, so they can override them (`-ngl`, `-c`, `--threads`, ...).
-Later flags win when llama-server accepts the same option twice.
+`constants.json`, so they can override them (`-ngl`, `-c`, `--threads`,
+`--max-context`, ...). Later flags win when the server accepts the same option
+twice.
 
 ```json
 {
@@ -125,12 +149,44 @@ Later flags win when llama-server accepts the same option twice.
     {
       "alias": "Qwen4",
       "path": "C:/llama_cpp/models/qwen4.gguf",
-      "args": ["--load-mode", "mmap", "--lazy-mode", "on",
-               "-ot", "per_layer_token_embd=CPU"],
-      "non_thinking_args": ["--reasoning", "off",
-                            "--temp", "0.7", "--top-p", "0.8",
-                            "--top-k", "20", "--min-p", "0.0",
-                            "--presence-penalty", "1.5"]
+      "args": [
+        "--load-mode",
+        "mmap",
+        "--lazy-mode",
+        "on",
+        "-ot",
+        "per_layer_token_embd=CPU"
+      ],
+      "non_thinking_args": [
+        "--reasoning",
+        "off",
+        "--temp",
+        "0.7",
+        "--top-p",
+        "0.8",
+        "--top-k",
+        "20",
+        "--min-p",
+        "0.0",
+        "--presence-penalty",
+        "1.5"
+      ]
+    },
+    {
+      "alias": "Qwen4 35B A3B (basalt) - Chat",
+      "engine": "basalt",
+      "path": "C:/basalt/bin/models/Qwen4-35B-A3B-NVFP4.basalt",
+      "api_name": "basalt",
+      "multimodal": true,
+      "args": ["--vision", "dynamic"]
+    },
+    {
+      "alias": "Qwen4 35B A3B (basalt) - Coding",
+      "engine": "basalt",
+      "path": "C:/basalt/bin/models/Qwen4-35B-A3B-NVFP4.basalt",
+      "api_name": "basalt",
+      "multimodal": true,
+      "args": ["--kv", "int8", "--fit-max-tokens"]
     }
   ]
 }
@@ -138,6 +194,61 @@ Later flags win when llama-server accepts the same option twice.
 
 The dropdown shows the alias and uses the path as its value, so the model
 never has to be typed in the UI. The first entry is selected by default.
+
+### Using the chat server from OpenCode
+
+Both engines expose an OpenAI-compatible API on `127.0.0.1:<chat_server_port>`,
+so a local coding agent can share the same loaded model. Add a custom provider
+to OpenCode's global config (`~/.config/opencode/opencode.jsonc`, which is
+`C:\Users\<you>\.config\opencode\opencode.jsonc` on Windows) or to a project's
+`opencode.jsonc`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "basalt/local",
+  "providers": {
+    "basalt": {
+      "name": "Basalt (local)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8081/v1",
+        "apiKey": "local",
+      },
+      "models": {
+        "local": {
+          "modelID": "basalt",
+          "name": "Basalt local",
+          "capabilities": { "tools": true },
+          "limit": { "context": 32768, "output": 8192 },
+        },
+      },
+    },
+  },
+}
+```
+
+- `settings.baseURL` uses `chat_server_port` from `constants.json` (8081 here;
+  basalt's own default is 8080, which is why OpenSail picks another port).
+  For a server on another machine, pick one of:
+  - **Direct LAN access:** set `chat_host` to `0.0.0.0` and `chat_api_key` to a
+    secret on the server, allow inbound TCP 8081 in its firewall, and use
+    `http://<server-ip>:8081/v1` with that key here (for example
+    `http://192.168.2.92:8081/v1`).
+  - **SSH tunnel (no exposure):** keep `chat_host` at `127.0.0.1` and no key,
+    run `ssh -N -L 8081:127.0.0.1:8081 user@<server-ip>` here, and keep
+    `http://127.0.0.1:8081/v1`.
+    On the same machine, no key is needed: the loopback server is unauthenticated.
+- `modelID` must match the entry's `api_name` (`basalt` by default). Basalt
+  answers a request that names the loaded model and treats other names as
+  aliases, so one ID works for every pack.
+- `limit.context` should match `chat_n_ctx` (`--max-context`), the context the
+  server was launched with.
+- Basalt reads OpenCode's `x-opencode-session-id` header for slot affinity and
+  prompt-cache reuse; nothing extra is needed.
+- OpenCode only sends requests — it cannot start the server. Press **Load** in
+  the Chat page (or send a message) first, and avoid **Unload** while an agent
+  is running: it terminates the process tree and interrupts the session.
 
 ### `audio_models.json`
 
@@ -246,12 +357,12 @@ first time you press **Save** in the matching part of the UI, and a missing file
 is treated as empty. They are documented here because they are readable, easy to
 back up, and convenient for copying a setup between machines.
 
-| File | Written by |
-| --- | --- |
-| `workflow_fields.json` | **Choose inputs…** → **Save input selection** |
-| `workflow_presets.json` | **Input presets** → **Save preset** / **Set default** |
-| `workflow_notes.json` | **Choose inputs…** → **Workflow notes** → **Save notes** |
-| `chat_personas.json` | **Chat settings** → **Persona** → **Save** / **Delete** |
+| File                    | Written by                                               |
+| ----------------------- | -------------------------------------------------------- |
+| `workflow_fields.json`  | **Choose inputs…** → **Save input selection**            |
+| `workflow_presets.json` | **Input presets** → **Save preset** / **Set default**    |
+| `workflow_notes.json`   | **Choose inputs…** → **Workflow notes** → **Save notes** |
+| `chat_personas.json`    | **Chat settings** → **Persona** → **Save** / **Delete**  |
 
 Saving from the UI rewrites the entries for the workflow or persona you changed
 and leaves everything else in the file alone, so a hand edit to one workflow's

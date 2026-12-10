@@ -70,6 +70,8 @@ export interface ConfigJsonResponse extends ConfigFile {
 export interface ChatModel {
   alias: string;
   path: string;
+  /** Which server the entry starts: ``llama`` or ``basalt``. */
+  engine: string;
   multimodal: boolean;
 }
 

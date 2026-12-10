@@ -270,8 +270,20 @@ CHAT_SYSTEM_PROMPT = CONFIG.get(
 )
 
 # Path to the llama-server executable that serves the Chat tab.
-CHAT_SERVER_PATH = CONFIG.get("chat_server_path", "")
-# Port the app-managed llama-server listens on (bound to 127.0.0.1).
+CHAT_LLAMACPP_PATH = CONFIG.get("chat_llamacpp_path", "")
+# Path to the basalt executable used when the Chat tab runs a basalt model
+# (the `bin/basalt.exe` of a basalt release archive on Windows). basalt finds
+# its own archive folder (the `.venv` and `serve/`) from that path, so only
+# the executable is configured.
+CHAT_BASALT_PATH = CONFIG.get("chat_basalt_path", "")
+# Interface the app-managed chat engine binds to. 127.0.0.1 keeps it local;
+# 0.0.0.0 (or a LAN address) lets other devices reach it, which needs a key
+# for basalt (and is unauthenticated for llama-server unless one is set).
+CHAT_HOST = str(CONFIG.get("chat_host") or "127.0.0.1").strip()
+# API key passed to the chat server (`--api-key`) and sent as a bearer token
+# on every request. Required when the engine listens beyond loopback.
+CHAT_API_KEY = str(CONFIG.get("chat_api_key") or "").strip()
+# Port the app-managed chat engine listens on.
 CHAT_SERVER_PORT = int(CONFIG.get("chat_server_port", 8081))
 # Named chat personas (system prompt + voice engine/voice), managed by the
 # Chat tab and editable by hand.

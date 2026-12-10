@@ -171,17 +171,19 @@ For remote access, [Tailscale](https://tailscale.com/) is recommended to reach t
 
 <img width="287" height="668" alt="features2" src="https://github.com/user-attachments/assets/7a5407f1-ce81-44bb-bc3a-b3bc42ee9e9f" />
 
-- **Chat** — talk to a local GGUF model served by
-  [llama-server](https://github.com/ggml-org/llama.cpp), launched as a
+- **Chat** — talk to a local model served by either
+  [llama-server](https://github.com/ggml-org/llama.cpp) (GGUF models) or
+  [basalt](https://github.com/jesdga95/basalt) (`.basalt` packs), launched as a
   subprocess so it can use the GPU. Pick a **Model** from the dropdown
-  (aliases are defined in `chat_models.json`; see
+  (entries are defined in `chat_models.json`; see
   [`CONFIGURATION.md`](CONFIGURATION.md#chat_modelsjson)) and press **Load**,
   or just send a message and the server starts automatically. Replies stream
   token-by-token. Attach one or more images to a message to chat with a
-  multimodal model (one with an `mmproj` configured in `chat_models.json`);
-  images larger than 1 MP are downscaled automatically. Each model can also
-  define its own llama.cpp flags (`args`, plus `thinking_args` /
-  `non_thinking_args` for the two thinking modes) in `chat_models.json`.
+  multimodal model (one with an `mmproj` configured for `llama-server`, or
+  `"multimodal": true` for a vision-capable basalt pack); images larger than
+  1 MP are downscaled automatically. Each model can also define its own server
+  flags (`args`, plus `thinking_args` / `non_thinking_args` for the two
+  thinking modes with `llama-server`) in `chat_models.json`.
   Under **Chat settings**, the **Persona** dropdown loads a saved bundle of the
   system prompt, speech engine and voice; press **Save** to create or update a
   persona and **Delete** to remove it (personas are saved in your workspace;
@@ -200,18 +202,31 @@ For remote access, [Tailscale](https://tailscale.com/) is recommended to reach t
   lists that model's voices (use **Refresh** to load them, including clones
   saved on the Text to Speech page).
   Press **Stop** to abort a reply that is still streaming. Press **Unload** to
-  terminate the server and free its VRAM before running a
-  ComfyUI workflow. The executable, port and load options come from
+  terminate the server and free its RAM and VRAM before running a
+  ComfyUI workflow. The engine, executable, port and load options come from
   `constants.json` (see
   [`CONFIGURATION.md`](CONFIGURATION.md#constantsjson)).
 
   > **Note (GPU):** the Chat page requires a `llama-server` executable built
-  > with CUDA. Point `chat_server_path` in `constants.json` at your
+  > with CUDA. Point `chat_llamacpp_path` in `constants.json` at your
   > `llama-server.exe`; the official llama.cpp Windows releases ship one with
   > the CUDA runtime bundled. Offload is controlled by `chat_n_gpu_layers`
   > (`-ngl`) — set it to the number of layers to offload, or `99` for all. No
   > `llama-cpp-python` build is required, which sidesteps the AVX-512
   > incompatibility of its prebuilt CUDA wheels on 12th/13th-gen Intel CPUs.
+
+  > **Note (basalt):** set an entry's `engine` to `basalt` and point
+  > `chat_basalt_path` at the `bin/basalt.exe` inside a basalt release
+  > archive. Basalt keeps experts in RAM as well as VRAM, and its server runs
+  > as a process tree, so **Unload** stops the whole tree and reclaims both.
+  >
+  > The chat server is also an OpenAI-compatible endpoint, so a coding agent
+  > can share the loaded model. Point OpenCode at
+  > `http://127.0.0.1:8081/v1` with model id `basalt`; see
+  > [`CONFIGURATION.md`](CONFIGURATION.md#using-the-chat-server-from-opencode).
+  > To reach it from another device, set `chat_host` to `0.0.0.0` and
+  > `chat_api_key` to a secret, then use the server's LAN address (and that
+  > key) in OpenCode.
 
   <img width="405" height="900" alt="chat-a2" src="https://github.com/user-attachments/assets/d81e5266-de41-4f17-a64a-a5da4b1fb29b" />
 

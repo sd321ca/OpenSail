@@ -1,16 +1,32 @@
-"""Chat: stream replies from a local GGUF model.
+"""Chat: stream replies from a local model.
 
-The model is a ``.gguf`` file (or a folder containing one) anywhere on disk.
-Its path is configured in ``configs/constants.json`` and can also be changed
-from the Chat view. The model is loaded **lazily** on the first message and can
-be released with the **Unload** button, so the same app can chat and then run
+Two engines can serve the Chat tab, chosen per model in
+``configs/chat_models.json``:
+
+* ``llama`` — a ``.gguf`` file (or a folder containing one) anywhere on disk,
+  served by an external ``llama-server`` launched as a subprocess. Its path is
+  configured in ``configs/constants.json`` and can also be changed from the
+  Chat view.
+* ``basalt`` — a ``.basalt`` model pack served by the basalt release binary
+  (``bin/basalt.exe`` on Windows). ``chat_basalt_path`` points at it.
+
+Either way the model is loaded **lazily** on the first message and can be
+released with the **Unload** button, so the same app can chat and then run
 ComfyUI image/music/video workflows without the LLM holding onto memory.
+Which binary is started, how it is launched and how its model value is
+resolved is described in ``comfyui_ui/chat_engines.py``; this module only
+manages the process and streams the reply.
 
-Replies come from an external ``llama-server`` launched as a subprocess: it
-exposes an OpenAI-compatible API and offloads to the GPU via ``-ngl``.
-Unloading simply terminates the process, which frees its VRAM at once.
-``configs/constants.json`` sets the executable (``chat_server_path``) and the
-port the server listens on (``chat_server_port``).
+Both servers expose an OpenAI-compatible API, so the request/streaming path is
+shared. Unloading terminates the process tree, which frees its RAM and VRAM at
+once; that matters for basalt, whose ``serve`` runs the Python server and the
+inference engine as children.
+
+Basalt also speaks the same API to other local tools. Point OpenCode at
+``http://<chat_host>:<chat_server_port>/v1`` (``127.0.0.1`` by default) and
+send the model name configured as ``api_name`` (``basalt`` by default), which
+is what ``--alias`` reports. Set ``chat_host``/``chat_api_key`` to share the
+server with another device.
 """
 
 import base64
@@ -26,41 +42,87 @@ import time
 
 import requests
 
-from .config import (
-    CHAT_CHAT_FORMAT,
-    CHAT_N_CTX,
-    CHAT_N_GPU_LAYERS,
-    CHAT_N_THREADS,
-    CHAT_SERVER_PATH,
-    CHAT_SERVER_PORT,
-)
+from .chat_engines import ChatEngine, get_engine
+from .config import CHAT_API_KEY, CHAT_HOST, CHAT_SERVER_PORT
 from .errors import AppError
-from .models import (
-    DEFAULT_CHAT_MODEL_PATH,
-    get_chat_model,
-    model_extra_args,
-)
+from .models import DEFAULT_CHAT_MODEL_PATH, get_chat_model
 
 
-def _resolve_model_path(path: str) -> str:
-    """Resolve a configured path to a concrete ``.gguf`` file.
+def _engine_for(configured: str) -> ChatEngine:
+    """Return the engine that serves a configured chat model."""
+    entry = get_chat_model(configured or DEFAULT_CHAT_MODEL_PATH)
+    return get_engine(entry["engine"] if entry else "llama")
 
-    Expands ``~`` and, when ``path`` is a directory, picks the first ``.gguf``
-    file inside it (sorted by name) so the config can point at a model folder.
+
+def _client_host() -> str:
+    """Address OpenSail itself connects to for the chat server.
+
+    ``0.0.0.0`` is a bind address, not a destination; loopback reaches it.
     """
-    path = os.path.expanduser((path or "").strip())
-    if os.path.isdir(path):
-        ggufs = sorted(
-            name
-            for name in os.listdir(path)
-            if name.lower().endswith(".gguf")
-        )
-        if not ggufs:
-            raise AppError(f"No .gguf file found in folder: {path}")
-        path = os.path.join(path, ggufs[0])
-    if not os.path.isfile(path):
-        raise AppError(f"Model file not found: {path}")
-    return path
+    host = (CHAT_HOST or "").strip()
+    if host in ("", "0.0.0.0"):
+        return "127.0.0.1"
+    # IPv6 literals need brackets in a URL.
+    if ":" in host and not host.startswith("["):
+        return f"[{host}]"
+    return host
+
+
+def _auth_headers() -> dict:
+    """Bearer token for a chat server started with an API key."""
+    return {"Authorization": f"Bearer {CHAT_API_KEY}"} if CHAT_API_KEY else {}
+
+
+def _terminate_tree(proc) -> None:
+    """Stop a server process and every child it spawned.
+
+    ``basalt serve`` runs its Python server and the inference engine as child
+    processes, so terminating only the launcher would leave the model resident
+    in RAM and VRAM. llama-server has no children, so this is safe for both.
+    """
+    if proc is None:
+        return
+
+    processes = []
+    try:
+        import psutil
+    except ImportError:  # psutil is a declared dependency, but stay defensive
+        psutil = None
+    if psutil is not None:
+        try:
+            root = psutil.Process(proc.pid)
+            # Deepest first: the engine and vision sidecar before the server.
+            processes = list(reversed(root.children(recursive=True)))
+            processes.append(root)
+        except psutil.Error:
+            processes = []
+
+    for child in processes:
+        try:
+            child.terminate()
+        except psutil.Error:
+            pass
+
+    if processes:
+        _, alive = psutil.wait_procs(processes, timeout=10)
+        for child in alive:
+            try:
+                child.kill()
+            except psutil.Error:
+                pass
+        psutil.wait_procs(alive, timeout=5)
+
+    # Popen owns the launcher: reap it (and fall back if psutil was missing).
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 # Images with more pixels than this are scaled down before being sent, so the
@@ -112,7 +174,7 @@ def _encode_image(path: str) -> tuple[str, bytes] | None:
 def _image_content_part(path: str) -> dict | None:
     """Return an OpenAI ``image_url`` content part for a local image file.
 
-    The image is inlined as a base64 data URI so llama-server needs no network
+    The image is inlined as a base64 data URI so the server needs no network
     access. Returns ``None`` for a missing/unreadable file.
     """
     encoded = _encode_image(path)
@@ -183,10 +245,10 @@ def _user_to_message(message) -> dict:
 
 
 class ChatModel:
-    """Lazy manager for an external ``llama-server`` subprocess.
+    """Lazy manager for the external chat server (llama-server or basalt).
 
     The model is loaded into memory (and, with layers offloaded, VRAM) when
-    the server starts, and released when the process is terminated, so the
+    the server starts, and released when the process tree is terminated, so the
     same app can chat and then run ComfyUI image/music/video workflows without
     the LLM holding onto VRAM.
 
@@ -198,6 +260,7 @@ class ChatModel:
         self.path = path or DEFAULT_CHAT_MODEL_PATH
         self._server = None
         self._base_url: str | None = None
+        self._engine = _engine_for(self.path)
         self._loaded_path: str | None = None
         self._loaded_args: list = []
         self._log_file = None
@@ -212,7 +275,7 @@ class ChatModel:
 
     @property
     def loaded_name(self) -> str | None:
-        """Base name of the loaded GGUF file, or None when nothing is loaded."""
+        """Base name of the loaded model file, or None when nothing is loaded."""
         if not self.loaded or not self._loaded_path:
             return None
         return os.path.basename(self._loaded_path)
@@ -221,94 +284,76 @@ class ChatModel:
         """A short human-readable status line for the Chat view."""
         if not self.loaded:
             return "No model loaded."
-        return f"Loaded (llama-server): {self._loaded_path}"
+        return f"Loaded ({self._engine.label}): {self._loaded_path}"
 
     def needs_load(
         self, path: str | None = None, enable_thinking: bool = False
     ) -> bool:
         """True when the running server does not match this model/mode."""
         configured = path or self.path
+        engine = _engine_for(configured)
         model = get_chat_model(configured)
         try:
-            resolved = _resolve_model_path(configured)
+            resolved = engine.resolve_target(configured)
         except AppError:
             return True
         if not self.loaded or resolved != self._loaded_path:
             return True
-        return model_extra_args(model, enable_thinking) != self._loaded_args
+        if engine.name != self._engine.name:
+            return True
+        return engine.launch_args(model, enable_thinking) != self._loaded_args
 
     def load(
         self, path: str | None = None, enable_thinking: bool = False
     ) -> str:
-        """Start (or restart) llama-server and return a status message.
+        """Start (or restart) the engine and return a status message.
 
         ``path`` is the configured value from ``chat_models.json``; its extra
         arguments are applied together with the flags for ``enable_thinking``.
         When those flags change, the server is restarted so the new mode takes
-        effect.
+        effect (llama.cpp only; basalt switches thinking per request).
         """
         configured = path or self.path
+        engine = _engine_for(configured)
         model = get_chat_model(configured)
-        resolved = _resolve_model_path(configured)
-        extra_args = model_extra_args(model, enable_thinking)
+        resolved = engine.resolve_target(configured)
+        extra_args = engine.launch_args(model, enable_thinking)
         with self._lock:
             if (
                 self.loaded
                 and resolved == self._loaded_path
+                and engine.name == self._engine.name
                 and extra_args == self._loaded_args
             ):
                 return self.status()
-            if self.loaded:
+            # Close a dead launcher too, so its children (basalt's engine)
+            # cannot keep holding memory behind a fresh server.
+            if self._server is not None:
                 self._close_locked()
-            self._start_locked(resolved, extra_args, model)
+            self._engine = engine
+            self._start_locked(resolved, engine, extra_args, model)
             self._loaded_path = resolved
             self._loaded_args = extra_args
             self.path = configured
         return self.status()
 
     def _start_locked(
-        self, path: str, extra_args: list, model: dict | None
+        self,
+        path: str,
+        engine: ChatEngine,
+        extra_args: list,
+        model: dict | None,
     ) -> None:
-        """Spawn llama-server for ``path`` and wait for it to become ready."""
-        server_path = os.path.expanduser((CHAT_SERVER_PATH or "").strip())
-        if not server_path or not os.path.isfile(server_path):
-            raise AppError(
-                "llama-server not found. Set `chat_server_path` in "
-                "configs/constants.json to your llama-server executable."
-            )
-
-        cmd = [
-            server_path,
-            "-m", path,
-            "-ngl", str(CHAT_N_GPU_LAYERS),
-            "-c", str(CHAT_N_CTX),
-            "--host", "127.0.0.1",
-            "--port", str(CHAT_SERVER_PORT),
-            "--jinja",
-        ]
-        if CHAT_N_THREADS:
-            cmd += ["--threads", str(CHAT_N_THREADS)]
-        if CHAT_CHAT_FORMAT:
-            cmd += ["--chat-template", str(CHAT_CHAT_FORMAT)]
-
-        # Multimodal models need their projector passed via --mmproj.
-        mmproj = (model or {}).get("mmproj", "")
-        if mmproj:
-            mmproj = os.path.expanduser(mmproj)
-            if not os.path.isfile(mmproj):
-                raise AppError(f"mmproj file not found: {mmproj}")
-            cmd += ["--mmproj", mmproj]
-
-        # Per-model llama.cpp flags come last so they can override the
-        # defaults above (e.g. a different -ngl or -c for one model).
-        cmd += extra_args
+        """Spawn the engine for ``path`` and wait for it to become ready."""
+        cmd, workdir = engine.command(path, model, extra_args)
 
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        # Capture llama-server's output so a startup failure can report the
+        # Capture the server's output so a startup failure can report the
         # real reason (e.g. an unsupported model architecture) rather than just
         # an exit code. The log is removed when the server is closed.
         self._log_path = os.path.join(
-            tempfile.gettempdir(), f"llama_server_{CHAT_SERVER_PORT}.log"
+            tempfile.gettempdir(),
+            f"{engine.name}_server_{CHAT_SERVER_PORT}.log",
         )
         self._log_file = open(
             self._log_path, "w", encoding="utf-8", errors="replace"
@@ -316,20 +361,22 @@ class ChatModel:
         try:
             self._server = subprocess.Popen(
                 cmd,
-                cwd=os.path.dirname(server_path) or None,
+                cwd=workdir,
                 stdout=self._log_file,
                 stderr=subprocess.STDOUT,
                 creationflags=creationflags,
             )
         except OSError as exc:
             self._close_log()
-            raise AppError(f"Failed to start llama-server: {exc}") from exc
+            raise AppError(f"Failed to start {engine.label}: {exc}") from exc
 
-        self._base_url = f"http://127.0.0.1:{CHAT_SERVER_PORT}"
-        self._wait_for_server()
+        self._base_url = (
+            f"http://{_client_host()}:{CHAT_SERVER_PORT}"
+        )
+        self._wait_for_server(timeout=engine.health_timeout)
 
     def _log_tail(self, lines: int = 12) -> str:
-        """Return the last few lines of llama-server's captured output."""
+        """Return the last few lines of the server's captured output."""
         if not self._log_path:
             return ""
         try:
@@ -341,7 +388,7 @@ class ChatModel:
             return ""
 
     def _close_log(self) -> None:
-        """Close and remove the llama-server log file (if any)."""
+        """Close and remove the server log file (if any)."""
         log_file, self._log_file = self._log_file, None
         if log_file is not None:
             try:
@@ -358,18 +405,23 @@ class ChatModel:
     def _wait_for_server(self, timeout: float = 180.0) -> None:
         """Block until the server answers its health check, or raise."""
         deadline = time.monotonic() + timeout
-        health = f"{self._base_url}/health"
+        health = f"{self._base_url}{self._engine.health_path}"
         while time.monotonic() < deadline:
             if self._server is not None and self._server.poll() is not None:
                 code = self._server.returncode
                 tail = self._log_tail()
                 self._close_locked()
-                message = f"llama-server exited during startup (code {code})."
+                message = (
+                    f"{self._engine.label} exited during startup "
+                    f"(code {code})."
+                )
                 if tail:
                     message += f"\n\n{tail}"
                 raise AppError(message)
             try:
-                resp = requests.get(health, timeout=2)
+                resp = requests.get(
+                    health, timeout=2, headers=_auth_headers()
+                )
                 if resp.status_code == 200:
                     return
             except requests.RequestException:
@@ -377,7 +429,9 @@ class ChatModel:
             time.sleep(0.3)
         tail = self._log_tail()
         self._close_locked()
-        message = "Timed out waiting for llama-server to become ready."
+        message = (
+            f"Timed out waiting for {self._engine.label} to become ready."
+        )
         if tail:
             message += f"\n\n{tail}"
         raise AppError(message)
@@ -388,13 +442,7 @@ class ChatModel:
         self._cancel_event.set()
         proc, self._server = self._server, None
         self._base_url = None
-        if proc is not None and proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
+        _terminate_tree(proc)
         self._close_log()
         self._loaded_path = None
         self._loaded_args = []
@@ -402,17 +450,19 @@ class ChatModel:
     def unload(self) -> str:
         """Stop the server and return a status message."""
         with self._lock:
-            if not self.loaded:
+            # Close whenever a launcher was started: it may have died while a
+            # child (basalt's engine) is still alive and holding memory.
+            if self._server is None:
                 return self.status()
             path = self._loaded_path
             self._close_locked()
-        return f"Unloaded: {path}"
+        return f"Unloaded: {path}" if path else "No model loaded."
 
     def cancel(self) -> None:
         """Request that the in-flight reply stop streaming.
 
         The streaming loop polls this flag and closes the HTTP request, which
-        also stops llama-server from generating the rest of the reply.
+        also stops the engine from generating the rest of the reply.
         """
         self._cancel_event.set()
 
@@ -457,9 +507,7 @@ class ChatModel:
 
         payload: dict = {"messages": messages, "stream": True}
         if enable_thinking is not None:
-            payload["chat_template_kwargs"] = {
-                "enable_thinking": bool(enable_thinking)
-            }
+            payload.update(self._engine.thinking_payload(enable_thinking))
         url = f"{self._base_url}/v1/chat/completions"
 
         chunks: "queue.Queue[str | None]" = queue.Queue()
@@ -481,16 +529,21 @@ class ChatModel:
         def _read() -> None:
             try:
                 resp = requests.post(
-                    url, json=payload, stream=True, timeout=(10, None)
+                    url,
+                    json=payload,
+                    stream=True,
+                    timeout=(10, None),
+                    headers=_auth_headers(),
                 )
                 state["resp"] = resp
-                # llama-server streams UTF-8, but requests defaults text/*
+                # The servers stream UTF-8, but requests defaults text/*
                 # responses that omit a charset to ISO-8859-1, which would
                 # mangle non-ASCII characters (e.g. curly quotes). Force UTF-8.
                 resp.encoding = "utf-8"
                 if resp.status_code != 200:
                     state["error"] = AppError(
-                        f"llama-server error {resp.status_code}: {resp.text}"
+                        f"{self._engine.label} error "
+                        f"{resp.status_code}: {resp.text}"
                     )
                     return
                 for line in resp.iter_lines(decode_unicode=True):
@@ -511,7 +564,7 @@ class ChatModel:
                 chunks.put(None)
 
         reader = threading.Thread(
-            target=_read, name="llama-server-stream", daemon=True
+            target=_read, name="chat-server-stream", daemon=True
         )
         reader.start()
 
@@ -543,7 +596,7 @@ class ChatModel:
                     text += content
                     yield text
         finally:
-            # Abort the HTTP request so llama-server stops generating too.
+            # Abort the HTTP request so the engine stops generating too.
             state["closing"] = True
             # Give the reader a moment to finish the response on its own: if
             # the server ends the stream normally there is no need to close it
@@ -554,7 +607,7 @@ class ChatModel:
                 # helper thread so a blocked close cannot stall the reply.
                 threading.Thread(
                     target=_close_response,
-                    name="llama-server-close",
+                    name="chat-server-close",
                     daemon=True,
                 ).start()
 
@@ -562,4 +615,6 @@ class ChatModel:
         if error is not None and not self._cancel_event.is_set():
             if isinstance(error, AppError):
                 raise error
-            raise AppError(f"Lost connection to llama-server: {error}")
+            raise AppError(
+                f"Lost connection to {self._engine.label}: {error}"
+            )
