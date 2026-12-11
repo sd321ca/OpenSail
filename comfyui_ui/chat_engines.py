@@ -180,7 +180,8 @@ class BasaltEngine(ChatEngine):
 
     name = "basalt"
     label = "Basalt"
-    # A model pack can take minutes to load; /health answers 503 until then.
+    # Covers the Python server starting up. The model may still be loading
+    # after /health answers; requests wait for it (basalt queues them).
     health_timeout = 900.0
     default_api_name = "basalt"
 
@@ -227,11 +228,11 @@ class BasaltEngine(ChatEngine):
             "--host", CHAT_HOST,
             "--port", str(CHAT_SERVER_PORT),
             "--max-context", str(CHAT_N_CTX),
-            # Report 200 from /health only once the weights are loaded: a
-            # "ready" server is then really ready, and a failed load ends the
-            # process, which the startup wait reports.
-            "--health-loading", "503",
         ]
+        # `--health-loading 503` would make /health mean "weights loaded", but
+        # it is missing from older basalt builds (they reject it as an unknown
+        # engine flag), so the server is considered ready when it answers and
+        # the first request waits for the load, as basalt documents.
         if CHAT_API_KEY:
             cmd += ["--api-key", CHAT_API_KEY]
         cmd += extra_args

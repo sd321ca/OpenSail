@@ -615,6 +615,11 @@ class ChatModel:
         if error is not None and not self._cancel_event.is_set():
             if isinstance(error, AppError):
                 raise error
-            raise AppError(
-                f"Lost connection to {self._engine.label}: {error}"
-            )
+            message = f"Lost connection to {self._engine.label}: {error}"
+            # A load failure ends the basalt server mid-request; its captured
+            # output is the only useful explanation.
+            if self._server is not None and self._server.poll() is not None:
+                tail = self._log_tail()
+                if tail:
+                    message += f"\n\n{tail}"
+            raise AppError(message)
