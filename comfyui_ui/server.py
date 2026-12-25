@@ -101,6 +101,11 @@ from .presets import (
     set_default_preset,
 )
 from .video_meta import extract_video_metadata_path
+from .web_search import (
+    add_search_context,
+    latest_user_text,
+    search as web_search,
+)
 from .workflows import (
     build_workflow_from_bindings,
     get_display_names,
@@ -597,6 +602,7 @@ class ChatBody(BaseModel):
     messages: list[ChatMessage] = []
     system_prompt: str = ""
     enable_thinking: bool = False
+    web_search: bool = False
     speak_engine: str = "off"
     voice: Optional[str] = None
     model_path: Optional[str] = None
@@ -1834,6 +1840,31 @@ def _chat_events(body: ChatBody):
                     "loaded": chat_model.loaded,
                 }
             )
+        if body.web_search:
+            query = latest_user_text(messages)
+            if query:
+                yield _sse(
+                    {"type": "phase", "message": "Searching the web..."}
+                )
+                try:
+                    results = web_search(query)
+                except Exception as exc:  # noqa: BLE001
+                    results = []
+                    yield _sse(
+                        {
+                            "type": "warning",
+                            "message": f"Web search failed: {exc}",
+                        }
+                    )
+                if results:
+                    messages = add_search_context(messages, query, results)
+                elif not chat_model.cancelled:
+                    yield _sse(
+                        {
+                            "type": "warning",
+                            "message": "Web search returned no results.",
+                        }
+                    )
         yield _sse({"type": "phase", "message": "Thinking..."})
 
         text = ""

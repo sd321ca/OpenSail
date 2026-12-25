@@ -192,7 +192,10 @@ For remote access, [Tailscale](https://tailscale.com/) is recommended to reach t
   instructions prepended to every conversation (leave empty for none), and the
   **Enable thinking** checkbox toggles the reasoning block for models that
   support it (e.g. Qwen3.5): checked, the model writes its thinking before
-  answering; unchecked (the default), it replies directly.
+  answering; unchecked (the default), it replies directly. The **Enable web
+  search** checkbox looks up the latest question with DuckDuckGo (no API key
+  required) and adds the top results and their URLs to the model's context so
+  it can answer with current information and cite its sources.
   **Speak replies with** reads each assistant reply aloud, using either your
   browser's built-in speech synthesis (**Browser**) or any text-to-speech model
   listed in `audio_models.json` (for example a local

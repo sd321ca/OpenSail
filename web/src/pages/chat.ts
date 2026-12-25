@@ -57,6 +57,7 @@ interface ChatSettings {
   model: string;
   systemPrompt: string;
   thinking: boolean;
+  webSearch: boolean;
   engine: string;
   browserVoice: string;
   ttsVoice: string;
@@ -107,6 +108,7 @@ function loadSettings(boot: Bootstrap): ChatSettings {
     model: saved.model || boot.default_chat_model || "",
     systemPrompt: saved.systemPrompt ?? boot.chat_system_prompt ?? "",
     thinking: saved.thinking ?? false,
+    webSearch: saved.webSearch ?? false,
     engine: saved.engine || "off",
     browserVoice: saved.browserVoice || "",
     ttsVoice: saved.ttsVoice || "",
@@ -198,6 +200,7 @@ export async function renderChat(
   const spokenWrap = $<HTMLElement>("[data-spoken-wrap]");
   const systemInput = $<HTMLTextAreaElement>("[data-system]");
   const thinkingInput = $<HTMLInputElement>("[data-thinking]");
+  const webSearchInput = $<HTMLInputElement>("[data-web-search]");
   const engineSelect = $<HTMLSelectElement>("[data-engine]");
   const browserVoiceSelect = $<HTMLSelectElement>("[data-browser-voice]");
   const browserVoiceWrap = $<HTMLElement>("[data-browser-voice-wrap]");
@@ -226,6 +229,7 @@ export async function renderChat(
     modelOptions || '<option value="">No models configured</option>';
   systemInput.value = settings.systemPrompt;
   thinkingInput.checked = settings.thinking;
+  webSearchInput.checked = settings.webSearch;
   // Every text-to-speech model is offered as a server-side voice engine.
   for (const model of ttsModels) {
     const option = document.createElement("option");
@@ -898,6 +902,10 @@ export async function renderChat(
     settings.thinking = thinkingInput.checked;
     saveSettings(settings);
   });
+  webSearchInput.addEventListener("change", () => {
+    settings.webSearch = webSearchInput.checked;
+    saveSettings(settings);
+  });
   engineSelect.addEventListener("change", () => {
     settings.engine = engineSelect.value;
     markPersonaDirty();
@@ -1050,6 +1058,7 @@ export async function renderChat(
           messages: requestMessages,
           system_prompt: settings.systemPrompt,
           enable_thinking: settings.thinking,
+          web_search: settings.webSearch,
           speak_engine: settings.engine,
           voice: isServerEngine(settings.engine)
             ? settings.ttsVoice || null
